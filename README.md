@@ -2,6 +2,8 @@
 
 Native Rust IL2CPP modloader, SDK, and DX11 `egui` overlay host for **Flight of the Swallow** (Unity IL2CPP x64).
 
+> **Status:** Experimental prototype / proof of concept — not a production-grade project. Expect rough edges, bugs, and breaking changes.
+>
 > **Compatibility:** Tested on **Flight of the Swallow v0.23**; no guarantee of compatibility with other game versions.
 >
 > *Unofficial project — not affiliated with, endorsed by, or associated with the original creator of Flight of the Swallow.*
