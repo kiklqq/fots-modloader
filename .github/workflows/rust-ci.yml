@@ -132,26 +132,12 @@ jobs:
           path: dist/*
 
       - name: Publish rolling latest release
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $ErrorActionPreference = 'Continue'
-          $files = Get-ChildItem dist -File | ForEach-Object { $_.FullName }
-          $repoName = "${{ github.event.repository.name }}"
-          gh release view latest >$null 2>$null
-          $exists = ($LASTEXITCODE -eq 0)
-          $ErrorActionPreference = 'Stop'
-          if ($exists) {
-            gh release upload latest @files --clobber
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            gh release edit latest --target prod --title "$repoName (latest)" --latest
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          } else {
-            gh release create latest @files `
-              --target prod `
-              --title "$repoName (latest)" `
-              --latest `
-              --notes "Automated release build from ``prod`` branch (Flight of the Swallow v0.23)."
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          target_commitish: prod
+          name: ${{ github.event.repository.name }} (latest)
+          body: Automated release build from `prod` branch (Flight of the Swallow v0.23).
+          files: dist/*
+          make_latest: true
+          overwrite_files: true
