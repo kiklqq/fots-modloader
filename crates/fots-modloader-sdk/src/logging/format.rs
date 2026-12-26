@@ -1,6 +1,6 @@
 //! JSONL and plain-text record formatting and file writing helpers.
 
-use super::{log_format, LogFormat};
+use super::{LogFormat, log_format};
 use std::fmt::Write as _;
 use std::fs::File;
 use std::io::Write as _;

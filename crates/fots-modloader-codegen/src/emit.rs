@@ -1,6 +1,6 @@
 //! Rust code emitter for `fots-sdk/src/generated/`.
 
-use crate::parser::{to_rust_mod_name, MethodEntry, ParsedSdk, TypeEntry};
+use crate::parser::{MethodEntry, ParsedSdk, TypeEntry, to_rust_mod_name};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 use std::fs;

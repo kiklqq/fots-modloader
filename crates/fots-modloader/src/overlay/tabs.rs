@@ -1,11 +1,11 @@
 //! Main overlay window, detachable floating tab windows, and `ModLoader` sub-tabs.
 
-use super::chat::{CHAT_FONT_SIZE_MAX, CHAT_FONT_SIZE_MIN, DEFAULT_CHAT_FONT_SIZE};
-use super::hud::{draw_pinned_fps_hud, SmoothedHudMetrics};
-use super::logs_tab::{draw_logs_tab, LogsUiState};
-use super::theme::{apply_theme, draw_flat_tab, OverlayTheme};
-use super::ui_api::UI_API;
 use super::UiTabEntry;
+use super::chat::{CHAT_FONT_SIZE_MAX, CHAT_FONT_SIZE_MIN, DEFAULT_CHAT_FONT_SIZE};
+use super::hud::{SmoothedHudMetrics, draw_pinned_fps_hud};
+use super::logs_tab::{LogsUiState, draw_logs_tab};
+use super::theme::{OverlayTheme, apply_theme, draw_flat_tab};
+use super::ui_api::UI_API;
 use crate::host_api;
 use crate::plugins::PluginUiRow;
 use core::ffi::c_void;
@@ -155,10 +155,8 @@ pub(super) fn draw_overlay_frame(
     let active_is_docked = all_tabs
         .iter()
         .any(|t| t.id == state.active_tab_id && !state.detached_tabs.contains(t.key));
-    if !active_is_docked {
-        if let Some(id) = first_docked_id {
-            state.active_tab_id = id;
-        }
+    if !active_is_docked && let Some(id) = first_docked_id {
+        state.active_tab_id = id;
     }
 
     let active_docked_tab = all_tabs
@@ -211,15 +209,14 @@ pub(super) fn draw_overlay_frame(
                 }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if let Some(active) = active_docked_tab {
-                        if ui
+                    if let Some(active) = active_docked_tab
+                        && ui
                             .small_button("↗")
                             .on_hover_text(format!("Pop out '{}' into its own window", active.title))
                             .clicked()
                         {
                             detach_requests.push(active.key.to_string());
                         }
-                    }
                     if detached_count > 0
                         && ui
                             .small_button("Dock All ↙")

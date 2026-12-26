@@ -6,16 +6,16 @@
 mod dx11_png;
 mod fixtures;
 
-use dx11_png::{encode_rgba_png, paint_game_backdrop, OffscreenDx11, HEIGHT, WIDTH};
+use dx11_png::{HEIGHT, OffscreenDx11, WIDTH, encode_rgba_png, paint_game_backdrop};
 use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
 use fixtures::{
-    draw_multiplayer_preview_tab, draw_profiler_preview_tab, populate_sample_logs, sample_plugins,
-    MpPreviewState,
+    MpPreviewState, draw_multiplayer_preview_tab, draw_profiler_preview_tab, populate_sample_logs,
+    sample_plugins,
 };
 use modloader::host_api;
 use modloader::overlay::preview::{
-    apply_theme, ModLoaderSubtab, OverlayTheme, PreviewChatHud, PreviewState, PreviewTab,
-    TAB_MODLOADER,
+    ModLoaderSubtab, OverlayTheme, PreviewChatHud, PreviewState, PreviewTab, TAB_MODLOADER,
+    apply_theme,
 };
 use std::cell::Cell;
 use std::fs;
@@ -204,12 +204,11 @@ fn main() -> Result<(), String> {
                     state.detach_tab("Multiplayer");
                 }
                 state.draw(ctx, &tabs, true, false);
-                if frame_idx == 1 {
-                    if let Some(r) =
+                if frame_idx == 1
+                    && let Some(r) =
                         ctx.memory(|m| m.area_rect(egui::Id::new("fots_modloader_main_window")))
-                    {
-                        main_corner.set(Pos2::new(r.right() - 3.0, r.bottom() - 3.0));
-                    }
+                {
+                    main_corner.set(Pos2::new(r.right() - 3.0, r.bottom() - 3.0));
                 }
             },
             |frame_idx| {

@@ -90,14 +90,18 @@ public class GameObject // TypeDefIndex: 20
 }"#;
     let parsed = parse_sdk(dump, script).unwrap();
     assert_eq!(parsed.types.len(), 2);
-    assert!(parsed
-        .types
-        .iter()
-        .any(|t| t.full_name() == "Proto.Character"));
-    assert!(!parsed
-        .types
-        .iter()
-        .any(|t| t.namespace == "UnityEngine.TextCore.Text"));
+    assert!(
+        parsed
+            .types
+            .iter()
+            .any(|t| t.full_name() == "Proto.Character")
+    );
+    assert!(
+        !parsed
+            .types
+            .iter()
+            .any(|t| t.namespace == "UnityEngine.TextCore.Text")
+    );
 
     let awake = parsed
         .methods
@@ -143,8 +147,10 @@ public sealed class GameObject : Object // TypeDefIndex: 20
     let script = r#"{"ScriptMethod":[]}"#;
     let parsed = parse_sdk(dump, script).unwrap();
     assert_eq!(parsed.total_dump_types, 3);
-    assert!(parsed
-        .types
-        .iter()
-        .any(|t| t.full_name() == "UnityEngine.GameObject"));
+    assert!(
+        parsed
+            .types
+            .iter()
+            .any(|t| t.full_name() == "UnityEngine.GameObject")
+    );
 }

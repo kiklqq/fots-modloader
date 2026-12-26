@@ -163,10 +163,10 @@ pub fn filter_entries<'a>(entries: &'a [LogEntry], filter: &LogFilter) -> Vec<&'
             if e.level < filter.min_level {
                 return false;
             }
-            if let Some(src) = filter.source.as_deref() {
-                if !e.source.eq_ignore_ascii_case(src) {
-                    return false;
-                }
+            if let Some(src) = filter.source.as_deref()
+                && !e.source.eq_ignore_ascii_case(src)
+            {
+                return false;
             }
             if !needle.is_empty() {
                 let in_msg = e.message.to_lowercase().contains(&needle);

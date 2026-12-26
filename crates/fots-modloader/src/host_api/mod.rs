@@ -16,11 +16,11 @@ pub use lifecycle::{
 
 use crate::overlay;
 use crate::prelaunch_ui;
-use core::ffi::{c_char, c_void, CStr};
+use core::ffi::{CStr, c_char, c_void};
 use core::mem::size_of;
 use fots_modloader_abi::{
-    ChatSendFn, HookApi, HostApi, MainThreadTaskFn, PluginCallbacks, PrelaunchUiDrawFn,
-    UiTabDrawFn, FOTS_ABI_VERSION, LOG_ERROR, LOG_INFO, LOG_WARN,
+    ChatSendFn, FOTS_ABI_VERSION, HookApi, HostApi, LOG_ERROR, LOG_INFO, LOG_WARN,
+    MainThreadTaskFn, PluginCallbacks, PrelaunchUiDrawFn, UiTabDrawFn,
 };
 use fots_modloader_il2cpp::Il2CppApi;
 use fots_modloader_sdk::generated::MethodRva;
@@ -139,13 +139,15 @@ pub fn active_hook_count() -> usize {
 // --- HookApi FFI Implementation ---
 
 unsafe fn insert_hook_guard(guard: HookGuard, out_orig: *mut *mut c_void) -> u64 {
-    if !out_orig.is_null() {
-        *out_orig = guard.original_ptr();
+    unsafe {
+        if !out_orig.is_null() {
+            *out_orig = guard.original_ptr();
+        }
+        let handle = NEXT_HOOK_HANDLE.fetch_add(1, Ordering::Relaxed);
+        let mut reg = hook_registry().lock().unwrap_or_else(|e| e.into_inner());
+        reg.insert(handle, guard);
+        handle
     }
-    let handle = NEXT_HOOK_HANDLE.fetch_add(1, Ordering::Relaxed);
-    let mut reg = hook_registry().lock().unwrap_or_else(|e| e.into_inner());
-    reg.insert(handle, guard);
-    handle
 }
 
 unsafe extern "C" fn hook_create_raw(
@@ -153,15 +155,17 @@ unsafe extern "C" fn hook_create_raw(
     detour: *mut c_void,
     out_orig: *mut *mut c_void,
 ) -> u64 {
-    guard_ffi("hook_create_raw", 0, || {
-        match HookGuard::create_raw(target, detour) {
-            Ok(guard) => insert_hook_guard(guard, out_orig),
-            Err(e) => {
-                log::log_error("hook-api", format!("create_raw failed: {e}"));
-                0
+    unsafe {
+        guard_ffi("hook_create_raw", 0, || {
+            match HookGuard::create_raw(target, detour) {
+                Ok(guard) => insert_hook_guard(guard, out_orig),
+                Err(e) => {
+                    log::log_error("hook-api", format!("create_raw failed: {e}"));
+                    0
+                }
             }
-        }
-    })
+        })
+    }
 }
 
 unsafe extern "C" fn hook_create_rva(
@@ -170,39 +174,41 @@ unsafe extern "C" fn hook_create_rva(
     detour: *mut c_void,
     out_orig: *mut *mut c_void,
 ) -> u64 {
-    guard_ffi("hook_create_rva", 0, || {
-        if icf_shared != 0 {
-            log::log_error(
-                "hook-api",
-                format!("refusing ICF-shared RVA hook at 0x{rva:X} (icf_shared={icf_shared})"),
-            );
-            return 0;
-        }
-        if rva == 0 {
-            log::log_error("hook-api", "refusing RVA hook with rva == 0");
-            return 0;
-        }
-        let base = get_game_assembly_base();
-        if base == 0 {
-            log::log_error(
-                "hook-api",
-                format!("create_rva(0x{rva:X}) failed: GameAssembly.dll base not set"),
-            );
-            return 0;
-        }
-        let method = MethodRva {
-            rva,
-            arity: 0,
-            icf_shared: false,
-        };
-        match HookGuard::create_rva_at_base(base, method, detour) {
-            Ok(guard) => insert_hook_guard(guard, out_orig),
-            Err(e) => {
-                log::log_error("hook-api", format!("create_rva(0x{rva:X}) failed: {e}"));
-                0
+    unsafe {
+        guard_ffi("hook_create_rva", 0, || {
+            if icf_shared != 0 {
+                log::log_error(
+                    "hook-api",
+                    format!("refusing ICF-shared RVA hook at 0x{rva:X} (icf_shared={icf_shared})"),
+                );
+                return 0;
             }
-        }
-    })
+            if rva == 0 {
+                log::log_error("hook-api", "refusing RVA hook with rva == 0");
+                return 0;
+            }
+            let base = get_game_assembly_base();
+            if base == 0 {
+                log::log_error(
+                    "hook-api",
+                    format!("create_rva(0x{rva:X}) failed: GameAssembly.dll base not set"),
+                );
+                return 0;
+            }
+            let method = MethodRva {
+                rva,
+                arity: 0,
+                icf_shared: false,
+            };
+            match HookGuard::create_rva_at_base(base, method, detour) {
+                Ok(guard) => insert_hook_guard(guard, out_orig),
+                Err(e) => {
+                    log::log_error("hook-api", format!("create_rva(0x{rva:X}) failed: {e}"));
+                    0
+                }
+            }
+        })
+    }
 }
 
 unsafe extern "C" fn hook_enable(handle: u64) -> i32 {
@@ -256,44 +262,46 @@ unsafe extern "C" fn hook_remove(handle: u64) -> i32 {
 // --- HostApi FFI Functions ---
 
 unsafe extern "C" fn host_log(level: u32, tag: *const c_char, msg: *const c_char) {
-    guard_ffi("host_log", (), || {
-        let tag_s = if tag.is_null() {
-            std::borrow::Cow::Borrowed("plugin")
-        } else {
-            CStr::from_ptr(tag).to_string_lossy()
-        };
-        let msg_s = if msg.is_null() {
-            std::borrow::Cow::Borrowed("")
-        } else {
-            CStr::from_ptr(msg).to_string_lossy()
-        };
-        let sdk_lvl = match level {
-            LOG_ERROR => fots_modloader_sdk::logging::Level::ERROR,
-            LOG_WARN => fots_modloader_sdk::logging::Level::WARN,
-            LOG_INFO => fots_modloader_sdk::logging::Level::INFO,
-            3 => fots_modloader_sdk::logging::Level::DEBUG,
-            4 => fots_modloader_sdk::logging::Level::TRACE,
-            _ => fots_modloader_sdk::logging::Level::INFO,
-        };
-        let mod_name = crate::log_store::infer_mod_name(tag_s.as_ref());
-        if fots_modloader_sdk::logging::is_initialized() {
-            fots_modloader_sdk::logging::log_structured(
-                sdk_lvl,
-                &mod_name,
-                tag_s.as_ref(),
-                msg_s.as_ref(),
-            );
-        } else {
-            let ring_lvl = crate::log_store::level_to_u8(sdk_lvl);
-            crate::log_store::push_entry(ring_lvl, tag_s.as_ref(), msg_s.as_ref());
-            match level {
-                LOG_WARN => log::log_warn(tag_s.as_ref(), msg_s.as_ref()),
-                LOG_ERROR => log::log_error(tag_s.as_ref(), msg_s.as_ref()),
-                LOG_INFO => log::log_info(tag_s.as_ref(), msg_s.as_ref()),
-                _ => log::log_info(tag_s.as_ref(), msg_s.as_ref()),
+    unsafe {
+        guard_ffi("host_log", (), || {
+            let tag_s = if tag.is_null() {
+                std::borrow::Cow::Borrowed("plugin")
+            } else {
+                CStr::from_ptr(tag).to_string_lossy()
+            };
+            let msg_s = if msg.is_null() {
+                std::borrow::Cow::Borrowed("")
+            } else {
+                CStr::from_ptr(msg).to_string_lossy()
+            };
+            let sdk_lvl = match level {
+                LOG_ERROR => fots_modloader_sdk::logging::Level::ERROR,
+                LOG_WARN => fots_modloader_sdk::logging::Level::WARN,
+                LOG_INFO => fots_modloader_sdk::logging::Level::INFO,
+                3 => fots_modloader_sdk::logging::Level::DEBUG,
+                4 => fots_modloader_sdk::logging::Level::TRACE,
+                _ => fots_modloader_sdk::logging::Level::INFO,
+            };
+            let mod_name = crate::log_store::infer_mod_name(tag_s.as_ref());
+            if fots_modloader_sdk::logging::is_initialized() {
+                fots_modloader_sdk::logging::log_structured(
+                    sdk_lvl,
+                    &mod_name,
+                    tag_s.as_ref(),
+                    msg_s.as_ref(),
+                );
+            } else {
+                let ring_lvl = crate::log_store::level_to_u8(sdk_lvl);
+                crate::log_store::push_entry(ring_lvl, tag_s.as_ref(), msg_s.as_ref());
+                match level {
+                    LOG_WARN => log::log_warn(tag_s.as_ref(), msg_s.as_ref()),
+                    LOG_ERROR => log::log_error(tag_s.as_ref(), msg_s.as_ref()),
+                    LOG_INFO => log::log_info(tag_s.as_ref(), msg_s.as_ref()),
+                    _ => log::log_info(tag_s.as_ref(), msg_s.as_ref()),
+                }
             }
-        }
-    });
+        });
+    }
 }
 
 unsafe extern "C" fn host_game_assembly_base() -> usize {
@@ -305,24 +313,28 @@ unsafe extern "C" fn host_unity_player_base() -> usize {
 }
 
 unsafe extern "C" fn host_enqueue_main_thread(cb: MainThreadTaskFn, user_data: *mut c_void) -> u8 {
-    guard_ffi("host_enqueue_main_thread", 0, || {
-        let ud = user_data as usize;
-        queue::enqueue_main_thread(move || {
-            guard_ffi("plugin_main_thread_task", (), || {
-                cb(ud as *mut c_void);
+    unsafe {
+        guard_ffi("host_enqueue_main_thread", 0, || {
+            let ud = user_data as usize;
+            queue::enqueue_main_thread(move || {
+                guard_ffi("plugin_main_thread_task", (), || {
+                    cb(ud as *mut c_void);
+                });
             });
-        });
-        1
-    })
+            1
+        })
+    }
 }
 
 unsafe extern "C" fn host_register_callbacks(callbacks: *const PluginCallbacks) -> u32 {
-    guard_ffi("host_register_callbacks", 0, || {
-        if callbacks.is_null() {
-            return 0;
-        }
-        lifecycle::register_callbacks(*callbacks)
-    })
+    unsafe {
+        guard_ffi("host_register_callbacks", 0, || {
+            if callbacks.is_null() {
+                return 0;
+            }
+            lifecycle::register_callbacks(*callbacks)
+        })
+    }
 }
 
 unsafe extern "C" fn host_register_ui_tab(
@@ -330,9 +342,11 @@ unsafe extern "C" fn host_register_ui_tab(
     draw_cb: UiTabDrawFn,
     user_data: *mut c_void,
 ) -> u32 {
-    guard_ffi("host_register_ui_tab", 0, || {
-        overlay::register_ui_tab(title, draw_cb, user_data)
-    })
+    unsafe {
+        guard_ffi("host_register_ui_tab", 0, || {
+            overlay::register_ui_tab(title, draw_cb, user_data)
+        })
+    }
 }
 
 /// Set a cross-plugin shared flag by string key.
@@ -348,23 +362,27 @@ pub fn get_shared_flag_str(key: &str) -> u8 {
 }
 
 unsafe extern "C" fn host_set_shared_flag(key: *const c_char, value: u8) {
-    guard_ffi("host_set_shared_flag", (), || {
-        if key.is_null() {
-            return;
-        }
-        let k = CStr::from_ptr(key).to_string_lossy();
-        set_shared_flag_str(k.as_ref(), value);
-    });
+    unsafe {
+        guard_ffi("host_set_shared_flag", (), || {
+            if key.is_null() {
+                return;
+            }
+            let k = CStr::from_ptr(key).to_string_lossy();
+            set_shared_flag_str(k.as_ref(), value);
+        });
+    }
 }
 
 unsafe extern "C" fn host_get_shared_flag(key: *const c_char) -> u8 {
-    guard_ffi("host_get_shared_flag", 0, || {
-        if key.is_null() {
-            return 0;
-        }
-        let k = CStr::from_ptr(key).to_string_lossy();
-        get_shared_flag_str(k.as_ref())
-    })
+    unsafe {
+        guard_ffi("host_get_shared_flag", 0, || {
+            if key.is_null() {
+                return 0;
+            }
+            let k = CStr::from_ptr(key).to_string_lossy();
+            get_shared_flag_str(k.as_ref())
+        })
+    }
 }
 
 unsafe extern "C" fn host_show_prelaunch_ui(
@@ -374,19 +392,25 @@ unsafe extern "C" fn host_show_prelaunch_ui(
     draw_cb: PrelaunchUiDrawFn,
     user_data: *mut c_void,
 ) -> i32 {
-    guard_ffi("host_show_prelaunch_ui", 0, || {
-        prelaunch_ui::show_prelaunch_ui(title, width, height, draw_cb, user_data)
-    })
+    unsafe {
+        guard_ffi("host_show_prelaunch_ui", 0, || {
+            prelaunch_ui::show_prelaunch_ui(title, width, height, draw_cb, user_data)
+        })
+    }
 }
 
 unsafe extern "C" fn host_register_chat_sink(on_send: ChatSendFn, user_data: *mut c_void) {
-    guard_ffi("host_register_chat_sink", (), || {
-        overlay::register_chat_sink(on_send, user_data);
-    });
+    unsafe {
+        guard_ffi("host_register_chat_sink", (), || {
+            overlay::register_chat_sink(on_send, user_data);
+        });
+    }
 }
 
 unsafe extern "C" fn host_push_chat_line(sender_utf8: *const c_char, text_utf8: *const c_char) {
-    guard_ffi("host_push_chat_line", (), || {
-        overlay::push_chat_line(sender_utf8, text_utf8);
-    });
+    unsafe {
+        guard_ffi("host_push_chat_line", (), || {
+            overlay::push_chat_line(sender_utf8, text_utf8);
+        });
+    }
 }

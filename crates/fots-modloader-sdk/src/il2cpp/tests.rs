@@ -294,13 +294,15 @@ fn read_object_collection_and_cached_method_guards_handle_offline_calls() {
             invoke_dynamic_instance(core::ptr::null_mut(), b"Foo\0", 0, &mut [], "Test::Foo")
                 .is_err()
         );
-        assert!(invoke_dynamic_static(
-            crate::generated::types::unity_engine::OBJECT,
-            b"Foo\0",
-            0,
-            &mut [],
-            "Test::StaticFoo"
-        )
-        .is_err());
+        assert!(
+            invoke_dynamic_static(
+                crate::generated::types::unity_engine::OBJECT,
+                b"Foo\0",
+                0,
+                &mut [],
+                "Test::StaticFoo"
+            )
+            .is_err()
+        );
     }
 }

@@ -11,10 +11,10 @@ use crate::log;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HMODULE};
+use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HMODULE};
 use windows_sys::Win32::System::LibraryLoader::{
-    GetModuleFileNameW, GetModuleHandleExW, GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
-    GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+    GetModuleFileNameW, GetModuleHandleExW,
 };
 use windows_sys::Win32::System::Threading::CreateMutexW;
 
@@ -30,16 +30,13 @@ static INSTANCE_SLOT: OnceLock<u32> = OnceLock::new();
 pub fn instance_slot() -> u32 {
     *INSTANCE_SLOT.get_or_init(|| {
         let pid = std::process::id();
-        if let Ok(val) = std::env::var(SLOT_ENV_VAR) {
-            if let Some((p_str, s_str)) = val.split_once(':') {
-                if p_str.parse::<u32>().ok() == Some(pid) {
-                    if let Ok(slot) = s_str.parse::<u32>() {
-                        if slot >= 1 {
-                            return slot;
-                        }
-                    }
-                }
-            }
+        if let Ok(val) = std::env::var(SLOT_ENV_VAR)
+            && let Some((p_str, s_str)) = val.split_once(':')
+            && p_str.parse::<u32>().ok() == Some(pid)
+            && let Ok(slot) = s_str.parse::<u32>()
+            && slot >= 1
+        {
+            return slot;
         }
 
         let mut claimed = 1u32;
@@ -57,7 +54,10 @@ pub fn instance_slot() -> u32 {
                 }
             }
         }
-        std::env::set_var(SLOT_ENV_VAR, format!("{pid}:{claimed}"));
+        // SAFETY: Called once during single-process slot initialization inside `OnceLock::get_or_init`.
+        unsafe {
+            std::env::set_var(SLOT_ENV_VAR, format!("{pid}:{claimed}"));
+        }
         claimed
     })
 }

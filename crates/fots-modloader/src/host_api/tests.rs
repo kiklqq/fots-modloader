@@ -97,8 +97,10 @@ fn hook_api_raw_create_enable_disable_remove_roundtrip() {
 #[test]
 fn main_thread_queue_ffi_enqueue_and_drain() {
     unsafe extern "C" fn set_flag_task(user_data: *mut c_void) {
-        let slot = &*(user_data as *const AtomicU32);
-        slot.store(99, Ordering::Release);
+        unsafe {
+            let slot = &*(user_data as *const AtomicU32);
+            slot.store(99, Ordering::Release);
+        }
     }
 
     let host = unsafe { &*host_api_ptr() };

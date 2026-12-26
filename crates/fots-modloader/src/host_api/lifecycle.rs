@@ -82,20 +82,22 @@ pub(super) fn register_callbacks(cb: PluginCallbacks) -> u32 {
 /// # Safety
 /// `base_name_utf8` must be a valid NUL-terminated UTF-8 C string for the duration of the call.
 pub unsafe fn broadcast_dll_loaded_sync(base_name_utf8: *const c_char, base: usize) {
-    let count = SYNC_DLL_COUNT
-        .load(Ordering::Acquire)
-        .min(MAX_SYNC_DLL_CALLBACKS);
-    for slot in &SYNC_DLL_SLOTS[..count] {
-        let fn_addr = slot.cb.load(Ordering::Acquire);
-        if fn_addr == 0 {
-            continue;
+    unsafe {
+        let count = SYNC_DLL_COUNT
+            .load(Ordering::Acquire)
+            .min(MAX_SYNC_DLL_CALLBACKS);
+        for slot in &SYNC_DLL_SLOTS[..count] {
+            let fn_addr = slot.cb.load(Ordering::Acquire);
+            if fn_addr == 0 {
+                continue;
+            }
+            let ud = slot.user_data.load(Ordering::Acquire) as *mut c_void;
+            type FnSync = unsafe extern "C" fn(*const c_char, usize, *mut c_void);
+            let f: FnSync = core::mem::transmute(fn_addr);
+            guard_ffi("plugin_on_dll_loaded_sync", (), || {
+                f(base_name_utf8, base, ud);
+            });
         }
-        let ud = slot.user_data.load(Ordering::Acquire) as *mut c_void;
-        type FnSync = unsafe extern "C" fn(*const c_char, usize, *mut c_void);
-        let f: FnSync = core::mem::transmute(fn_addr);
-        guard_ffi("plugin_on_dll_loaded_sync", (), || {
-            f(base_name_utf8, base, ud);
-        });
     }
 }
 
@@ -206,11 +208,13 @@ pub fn broadcast_scene_unloaded(scene_handle: i32) {
 /// # Safety
 /// `game_manager` must be a valid `GameManager` pointer (or null if unavailable) for the call.
 pub unsafe fn broadcast_update(game_manager: *mut c_void, dt_secs: f32) {
-    for (id, cb) in snapshot_callbacks() {
-        if let Some(f) = cb.on_update {
-            guard_ffi(&format!("plugin_on_update#{id}"), (), || {
-                f(game_manager, dt_secs, cb.user_data);
-            });
+    unsafe {
+        for (id, cb) in snapshot_callbacks() {
+            if let Some(f) = cb.on_update {
+                guard_ffi(&format!("plugin_on_update#{id}"), (), || {
+                    f(game_manager, dt_secs, cb.user_data);
+                });
+            }
         }
     }
 }

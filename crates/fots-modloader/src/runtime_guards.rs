@@ -57,11 +57,13 @@ pub(crate) fn should_allow_cloth_setup_change_data(
 /// `UnityEngine.MonoBehaviour`) with at least `OFF_PHYSICS_TEAM_TEAM_ID + 4` readable bytes.
 #[inline]
 pub(crate) unsafe fn is_valid_physics_team(team: *const c_void) -> bool {
-    if !is_unity_object_alive(team as *const Il2CppObject) {
-        return false;
+    unsafe {
+        if !is_unity_object_alive(team as *const Il2CppObject) {
+            return false;
+        }
+        let team_id = *(team.cast::<u8>().add(OFF_PHYSICS_TEAM_TEAM_ID) as *const i32);
+        should_allow_cloth_setup_change_data(true, team_id)
     }
-    let team_id = *(team.cast::<u8>().add(OFF_PHYSICS_TEAM_TEAM_ID) as *const i32);
-    should_allow_cloth_setup_change_data(true, team_id)
 }
 
 unsafe extern "C-unwind" fn detour_cloth_setup_change_data(
@@ -71,36 +73,38 @@ unsafe extern "C-unwind" fn detour_cloth_setup_change_data(
     cloth_data: *mut c_void,
     method: *const MethodInfo,
 ) {
-    let allow = guard_ffi("cloth_setup_change_data_guard", false, || {
-        if is_valid_physics_team(team) {
-            return true;
-        }
-        let count = BLOCKED_INVALID_TEAM_CALLS.fetch_add(1, Ordering::Relaxed) + 1;
-        if count == 1 || count.is_multiple_of(64) {
-            let team_id = if team.is_null() {
-                i32::MIN
-            } else {
-                *(team.cast::<u8>().add(OFF_PHYSICS_TEAM_TEAM_ID) as *const i32)
-            };
-            log::log_info(
-                "runtime_guard",
-                format!(
-                    "blocked MagicaCloth.ClothSetup::ChangeData on invalid PhysicsTeam (team=0x{:X}, teamId={team_id}, count={count}) to prevent TLSF heap corruption",
-                    team as usize
-                ),
-            );
-        }
-        false
-    });
+    unsafe {
+        let allow = guard_ffi("cloth_setup_change_data_guard", false, || {
+            if is_valid_physics_team(team) {
+                return true;
+            }
+            let count = BLOCKED_INVALID_TEAM_CALLS.fetch_add(1, Ordering::Relaxed) + 1;
+            if count == 1 || count.is_multiple_of(64) {
+                let team_id = if team.is_null() {
+                    i32::MIN
+                } else {
+                    *(team.cast::<u8>().add(OFF_PHYSICS_TEAM_TEAM_ID) as *const i32)
+                };
+                log::log_info(
+                    "runtime_guard",
+                    format!(
+                        "blocked MagicaCloth.ClothSetup::ChangeData on invalid PhysicsTeam (team=0x{:X}, teamId={team_id}, count={count}) to prevent TLSF heap corruption",
+                        team as usize
+                    ),
+                );
+            }
+            false
+        });
 
-    if !allow {
-        return;
-    }
+        if !allow {
+            return;
+        }
 
-    let orig_addr = ORIG_CLOTH_CHANGE_DATA.load(Ordering::Acquire);
-    if orig_addr != 0 {
-        let orig: FnClothSetupChangeData = core::mem::transmute(orig_addr);
-        orig(this, team, param, cloth_data, method);
+        let orig_addr = ORIG_CLOTH_CHANGE_DATA.load(Ordering::Acquire);
+        if orig_addr != 0 {
+            let orig: FnClothSetupChangeData = core::mem::transmute(orig_addr);
+            orig(this, team, param, cloth_data, method);
+        }
     }
 }
 

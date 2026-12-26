@@ -30,10 +30,10 @@ static OVERLAY_FONT_DEFINITIONS: OnceLock<FontDefinitions> = OnceLock::new();
 fn load_first_existing_font(candidates: &[&str]) -> Option<Arc<FontData>> {
     for candidate in candidates {
         let path = Path::new(candidate);
-        if let Ok(bytes) = std::fs::read(path) {
-            if !bytes.is_empty() {
-                return Some(Arc::new(FontData::from_owned(bytes)));
-            }
+        if let Ok(bytes) = std::fs::read(path)
+            && !bytes.is_empty()
+        {
+            return Some(Arc::new(FontData::from_owned(bytes)));
         }
     }
     None

@@ -1,5 +1,5 @@
 [workspace]
-resolver = "2"
+resolver = "3"
 members = [
     "crates/fots-modloader-abi",
     "crates/fots-modloader-il2cpp",
@@ -12,7 +12,7 @@ members = [
 
 [workspace.package]
 version = "0.0.1"
-edition = "2021"
+edition = "2024"
 license = "MIT"
 authors = ["kiklqq"]
 repository = "https://github.com/kiklqq/fots-modloader"

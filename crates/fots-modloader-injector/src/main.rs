@@ -8,27 +8,27 @@ use std::env;
 use std::path::{Path, PathBuf};
 use std::process;
 use windows_sys::Win32::Foundation::{
-    CloseHandle, GetLastError, BOOL, HANDLE, HMODULE, HWND, LPARAM, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    BOOL, CloseHandle, GetLastError, HANDLE, HMODULE, HWND, LPARAM, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::System::Diagnostics::Debug::WriteProcessMemory;
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, Module32FirstW, Module32NextW, MODULEENTRY32W, TH32CS_SNAPMODULE,
+    CreateToolhelp32Snapshot, MODULEENTRY32W, Module32FirstW, Module32NextW, TH32CS_SNAPMODULE,
     TH32CS_SNAPMODULE32,
 };
 use windows_sys::Win32::System::LibraryLoader::{
-    GetModuleHandleW, GetProcAddress, LoadLibraryExW, DONT_RESOLVE_DLL_REFERENCES,
-    LOAD_WITH_ALTERED_SEARCH_PATH,
+    DONT_RESOLVE_DLL_REFERENCES, GetModuleHandleW, GetProcAddress, LOAD_WITH_ALTERED_SEARCH_PATH,
+    LoadLibraryExW,
 };
 use windows_sys::Win32::System::Memory::{
-    VirtualAllocEx, VirtualFreeEx, MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE,
+    MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAllocEx, VirtualFreeEx,
 };
 use windows_sys::Win32::System::Threading::{
-    CreateProcessW, CreateRemoteThread, GetExitCodeProcess, GetExitCodeThread, ResumeThread,
-    TerminateProcess, WaitForSingleObject, CREATE_SUSPENDED, INFINITE, PROCESS_INFORMATION,
-    STARTUPINFOW,
+    CREATE_SUSPENDED, CreateProcessW, CreateRemoteThread, GetExitCodeProcess, GetExitCodeThread,
+    INFINITE, PROCESS_INFORMATION, ResumeThread, STARTUPINFOW, TerminateProcess,
+    WaitForSingleObject,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetWindowThreadProcessId, MessageBoxW, PostMessageW, MB_ICONERROR, MB_OK, WM_CLOSE,
+    EnumWindows, GetWindowThreadProcessId, MB_ICONERROR, MB_OK, MessageBoxW, PostMessageW, WM_CLOSE,
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -215,71 +215,75 @@ struct PreparedDll {
 }
 
 unsafe fn prepare_dll(path: &Path) -> Result<PreparedDll, String> {
-    let abs = resolve_abs_path(path)?;
-    let file_name = abs
-        .file_name()
-        .and_then(|s| s.to_str())
-        .ok_or_else(|| format!("invalid DLL filename: {}", abs.display()))?
-        .to_string();
+    unsafe {
+        let abs = resolve_abs_path(path)?;
+        let file_name = abs
+            .file_name()
+            .and_then(|s| s.to_str())
+            .ok_or_else(|| format!("invalid DLL filename: {}", abs.display()))?
+            .to_string();
 
-    let wide = wide_nul(&abs.to_string_lossy());
-    let local: HMODULE = LoadLibraryExW(
-        wide.as_ptr(),
-        core::ptr::null_mut(),
-        LOAD_WITH_ALTERED_SEARCH_PATH | DONT_RESOLVE_DLL_REFERENCES,
-    );
-    if local.is_null() {
-        return Err(format!(
-            "LoadLibraryExW({}) failed (err={})",
-            abs.display(),
-            GetLastError()
-        ));
+        let wide = wide_nul(&abs.to_string_lossy());
+        let local: HMODULE = LoadLibraryExW(
+            wide.as_ptr(),
+            core::ptr::null_mut(),
+            LOAD_WITH_ALTERED_SEARCH_PATH | DONT_RESOLVE_DLL_REFERENCES,
+        );
+        if local.is_null() {
+            return Err(format!(
+                "LoadLibraryExW({}) failed (err={})",
+                abs.display(),
+                GetLastError()
+            ));
+        }
+
+        let portable_install_rva =
+            GetProcAddress(local, c"Portable_Install".as_ptr().cast()).map(|proc| {
+                let proc_addr = proc as usize;
+                let base_addr = local as usize;
+                proc_addr.saturating_sub(base_addr)
+            });
+
+        // Intentionally keep local handle mapped for the short lifetime of sdk-inject
+        // (DllMain was never executed due to DONT_RESOLVE_DLL_REFERENCES).
+        Ok(PreparedDll {
+            path: abs,
+            file_name,
+            portable_install_rva,
+        })
     }
-
-    let portable_install_rva =
-        GetProcAddress(local, c"Portable_Install".as_ptr().cast()).map(|proc| {
-            let proc_addr = proc as usize;
-            let base_addr = local as usize;
-            proc_addr.saturating_sub(base_addr)
-        });
-
-    // Intentionally keep local handle mapped for the short lifetime of sdk-inject
-    // (DllMain was never executed due to DONT_RESOLVE_DLL_REFERENCES).
-    Ok(PreparedDll {
-        path: abs,
-        file_name,
-        portable_install_rva,
-    })
 }
 
 unsafe fn remote_module_base(pid: u32, module_name: &str) -> Option<usize> {
-    let snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
-    if snap.is_null() || snap == -1isize as HANDLE {
-        return None;
-    }
-    let mut entry: MODULEENTRY32W = core::mem::zeroed();
-    entry.dwSize = core::mem::size_of::<MODULEENTRY32W>() as u32;
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
+        if snap.is_null() || snap == -1isize as HANDLE {
+            return None;
+        }
+        let mut entry: MODULEENTRY32W = core::mem::zeroed();
+        entry.dwSize = core::mem::size_of::<MODULEENTRY32W>() as u32;
 
-    let mut found = None;
-    if Module32FirstW(snap, &mut entry) != 0 {
-        loop {
-            let nul_pos = entry
-                .szModule
-                .iter()
-                .position(|&c| c == 0)
-                .unwrap_or(entry.szModule.len());
-            let name = String::from_utf16_lossy(&entry.szModule[..nul_pos]);
-            if name.eq_ignore_ascii_case(module_name) {
-                found = Some(entry.modBaseAddr as usize);
-                break;
-            }
-            if Module32NextW(snap, &mut entry) == 0 {
-                break;
+        let mut found = None;
+        if Module32FirstW(snap, &mut entry) != 0 {
+            loop {
+                let nul_pos = entry
+                    .szModule
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(entry.szModule.len());
+                let name = String::from_utf16_lossy(&entry.szModule[..nul_pos]);
+                if name.eq_ignore_ascii_case(module_name) {
+                    found = Some(entry.modBaseAddr as usize);
+                    break;
+                }
+                if Module32NextW(snap, &mut entry) == 0 {
+                    break;
+                }
             }
         }
+        CloseHandle(snap);
+        found
     }
-    CloseHandle(snap);
-    found
 }
 
 unsafe fn inject_one_dll(
@@ -287,134 +291,136 @@ unsafe fn inject_one_dll(
     pid: u32,
     dll: &PreparedDll,
 ) -> Result<(), String> {
-    let path_wide = wide_nul(&dll.path.to_string_lossy());
-    let byte_len = path_wide.len() * core::mem::size_of::<u16>();
+    unsafe {
+        let path_wide = wide_nul(&dll.path.to_string_lossy());
+        let byte_len = path_wide.len() * core::mem::size_of::<u16>();
 
-    let remote_buf = VirtualAllocEx(
-        process_handle,
-        core::ptr::null(),
-        byte_len,
-        MEM_COMMIT | MEM_RESERVE,
-        PAGE_READWRITE,
-    );
-    if remote_buf.is_null() {
-        return Err(format!(
-            "VirtualAllocEx failed for {} (err={})",
-            dll.file_name,
-            GetLastError()
-        ));
-    }
-
-    let mut written: usize = 0;
-    let write_ok = WriteProcessMemory(
-        process_handle,
-        remote_buf,
-        path_wide.as_ptr() as *const c_void,
-        byte_len,
-        &mut written,
-    );
-    if write_ok == 0 {
-        VirtualFreeEx(process_handle, remote_buf, 0, MEM_RELEASE);
-        return Err(format!(
-            "WriteProcessMemory failed for {} (err={})",
-            dll.file_name,
-            GetLastError()
-        ));
-    }
-
-    let k32 = GetModuleHandleW(wide_nul("kernel32.dll").as_ptr());
-    let load_lib_proc = GetProcAddress(k32, c"LoadLibraryW".as_ptr().cast())
-        .ok_or_else(|| "missing kernel32!LoadLibraryW".to_string())?;
-    let start_routine: unsafe extern "system" fn(*mut c_void) -> u32 =
-        core::mem::transmute(load_lib_proc);
-
-    let thread = CreateRemoteThread(
-        process_handle,
-        core::ptr::null(),
-        0,
-        Some(start_routine),
-        remote_buf,
-        0,
-        core::ptr::null_mut(),
-    );
-    if thread.is_null() {
-        VirtualFreeEx(process_handle, remote_buf, 0, MEM_RELEASE);
-        return Err(format!(
-            "CreateRemoteThread(LoadLibraryW) failed for {} (err={})",
-            dll.file_name,
-            GetLastError()
-        ));
-    }
-
-    let wait_rc = WaitForSingleObject(thread, 15_000);
-    let mut exit_code: u32 = 0;
-    if wait_rc == WAIT_OBJECT_0 {
-        GetExitCodeThread(thread, &mut exit_code);
-    }
-    CloseHandle(thread);
-    VirtualFreeEx(process_handle, remote_buf, 0, MEM_RELEASE);
-
-    if wait_rc != WAIT_OBJECT_0 || exit_code == 0 {
-        return Err(format!(
-            "LoadLibraryW failed or timed out for {} (wait=0x{wait_rc:08X}, exit=0x{exit_code:08X})",
-            dll.file_name
-        ));
-    }
-    println!(
-        "Injected {} (low32 handle 0x{exit_code:08X})",
-        dll.file_name
-    );
-
-    if let Some(rva) = dll.portable_install_rva {
-        let remote_base = remote_module_base(pid, &dll.file_name).ok_or_else(|| {
-            format!(
-                "failed to resolve 64-bit remote module base for {}",
-                dll.file_name
-            )
-        })?;
-        let remote_install = remote_base + rva;
-        let install_routine: unsafe extern "system" fn(*mut c_void) -> u32 =
-            core::mem::transmute(remote_install);
-        let install_thread = CreateRemoteThread(
+        let remote_buf = VirtualAllocEx(
             process_handle,
             core::ptr::null(),
-            0,
-            Some(install_routine),
-            core::ptr::null(),
-            0,
-            core::ptr::null_mut(),
+            byte_len,
+            MEM_COMMIT | MEM_RESERVE,
+            PAGE_READWRITE,
         );
-        if install_thread.is_null() {
+        if remote_buf.is_null() {
             return Err(format!(
-                "CreateRemoteThread(Portable_Install) failed for {} (err={})",
+                "VirtualAllocEx failed for {} (err={})",
                 dll.file_name,
                 GetLastError()
             ));
         }
-        // Wait indefinitely so interactive pre-launch dialogs (e.g. portable migration UI) never time out.
-        let install_wait = WaitForSingleObject(install_thread, INFINITE);
-        let mut install_rc: u32 = 0;
-        if install_wait == WAIT_OBJECT_0 {
-            GetExitCodeThread(install_thread, &mut install_rc);
-        }
-        CloseHandle(install_thread);
 
-        if install_wait == WAIT_TIMEOUT {
-            return Err(format!("Portable_Install timed out for {}", dll.file_name));
-        }
-        if install_rc == 0 {
+        let mut written: usize = 0;
+        let write_ok = WriteProcessMemory(
+            process_handle,
+            remote_buf,
+            path_wide.as_ptr() as *const c_void,
+            byte_len,
+            &mut written,
+        );
+        if write_ok == 0 {
+            VirtualFreeEx(process_handle, remote_buf, 0, MEM_RELEASE);
             return Err(format!(
-                "Portable_Install returned FALSE for {}",
+                "WriteProcessMemory failed for {} (err={})",
+                dll.file_name,
+                GetLastError()
+            ));
+        }
+
+        let k32 = GetModuleHandleW(wide_nul("kernel32.dll").as_ptr());
+        let load_lib_proc = GetProcAddress(k32, c"LoadLibraryW".as_ptr().cast())
+            .ok_or_else(|| "missing kernel32!LoadLibraryW".to_string())?;
+        let start_routine: unsafe extern "system" fn(*mut c_void) -> u32 =
+            core::mem::transmute(load_lib_proc);
+
+        let thread = CreateRemoteThread(
+            process_handle,
+            core::ptr::null(),
+            0,
+            Some(start_routine),
+            remote_buf,
+            0,
+            core::ptr::null_mut(),
+        );
+        if thread.is_null() {
+            VirtualFreeEx(process_handle, remote_buf, 0, MEM_RELEASE);
+            return Err(format!(
+                "CreateRemoteThread(LoadLibraryW) failed for {} (err={})",
+                dll.file_name,
+                GetLastError()
+            ));
+        }
+
+        let wait_rc = WaitForSingleObject(thread, 15_000);
+        let mut exit_code: u32 = 0;
+        if wait_rc == WAIT_OBJECT_0 {
+            GetExitCodeThread(thread, &mut exit_code);
+        }
+        CloseHandle(thread);
+        VirtualFreeEx(process_handle, remote_buf, 0, MEM_RELEASE);
+
+        if wait_rc != WAIT_OBJECT_0 || exit_code == 0 {
+            return Err(format!(
+                "LoadLibraryW failed or timed out for {} (wait=0x{wait_rc:08X}, exit=0x{exit_code:08X})",
                 dll.file_name
             ));
         }
         println!(
-            "Portable_Install succeeded for {} (base=0x{remote_base:X}, rva=0x{rva:X})",
+            "Injected {} (low32 handle 0x{exit_code:08X})",
             dll.file_name
         );
-    }
 
-    Ok(())
+        if let Some(rva) = dll.portable_install_rva {
+            let remote_base = remote_module_base(pid, &dll.file_name).ok_or_else(|| {
+                format!(
+                    "failed to resolve 64-bit remote module base for {}",
+                    dll.file_name
+                )
+            })?;
+            let remote_install = remote_base + rva;
+            let install_routine: unsafe extern "system" fn(*mut c_void) -> u32 =
+                core::mem::transmute(remote_install);
+            let install_thread = CreateRemoteThread(
+                process_handle,
+                core::ptr::null(),
+                0,
+                Some(install_routine),
+                core::ptr::null(),
+                0,
+                core::ptr::null_mut(),
+            );
+            if install_thread.is_null() {
+                return Err(format!(
+                    "CreateRemoteThread(Portable_Install) failed for {} (err={})",
+                    dll.file_name,
+                    GetLastError()
+                ));
+            }
+            // Wait indefinitely so interactive pre-launch dialogs (e.g. portable migration UI) never time out.
+            let install_wait = WaitForSingleObject(install_thread, INFINITE);
+            let mut install_rc: u32 = 0;
+            if install_wait == WAIT_OBJECT_0 {
+                GetExitCodeThread(install_thread, &mut install_rc);
+            }
+            CloseHandle(install_thread);
+
+            if install_wait == WAIT_TIMEOUT {
+                return Err(format!("Portable_Install timed out for {}", dll.file_name));
+            }
+            if install_rc == 0 {
+                return Err(format!(
+                    "Portable_Install returned FALSE for {}",
+                    dll.file_name
+                ));
+            }
+            println!(
+                "Portable_Install succeeded for {} (base=0x{remote_base:X}, rva=0x{rva:X})",
+                dll.file_name
+            );
+        }
+
+        Ok(())
+    }
 }
 
 struct CloseContext {
@@ -423,23 +429,27 @@ struct CloseContext {
 }
 
 unsafe extern "system" fn enum_windows_close(hwnd: HWND, lparam: LPARAM) -> BOOL {
-    let ctx = &mut *(lparam as *mut CloseContext);
-    let mut win_pid: u32 = 0;
-    GetWindowThreadProcessId(hwnd, &mut win_pid);
-    if win_pid == ctx.pid {
-        PostMessageW(hwnd, WM_CLOSE, 0, 0);
-        ctx.sent += 1;
+    unsafe {
+        let ctx = &mut *(lparam as *mut CloseContext);
+        let mut win_pid: u32 = 0;
+        GetWindowThreadProcessId(hwnd, &mut win_pid);
+        if win_pid == ctx.pid {
+            PostMessageW(hwnd, WM_CLOSE, 0, 0);
+            ctx.sent += 1;
+        }
+        1
     }
-    1
 }
 
 unsafe fn send_wm_close(pid: u32) -> usize {
-    let mut ctx = CloseContext { pid, sent: 0 };
-    EnumWindows(
-        Some(enum_windows_close),
-        (&mut ctx as *mut CloseContext) as LPARAM,
-    );
-    ctx.sent
+    unsafe {
+        let mut ctx = CloseContext { pid, sent: 0 };
+        EnumWindows(
+            Some(enum_windows_close),
+            (&mut ctx as *mut CloseContext) as LPARAM,
+        );
+        ctx.sent
+    }
 }
 
 fn run(cli: CliArgs) -> Result<(), String> {
@@ -611,12 +621,14 @@ mod tests {
     #[test]
     fn rejects_missing_required_flags() {
         assert!(parse_args(["sdk-inject".to_string()]).is_err());
-        assert!(parse_args([
-            "sdk-inject".to_string(),
-            "--game".to_string(),
-            "game.exe".to_string()
-        ])
-        .is_err());
+        assert!(
+            parse_args([
+                "sdk-inject".to_string(),
+                "--game".to_string(),
+                "game.exe".to_string()
+            ])
+            .is_err()
+        );
     }
 
     #[test]
@@ -655,11 +667,7 @@ mod tests {
             .map(|i| {
                 let off = 6 + i * 16;
                 let w = ico[off];
-                if w == 0 {
-                    256
-                } else {
-                    u16::from(w)
-                }
+                if w == 0 { 256 } else { u16::from(w) }
             })
             .collect();
         dims.sort_unstable();

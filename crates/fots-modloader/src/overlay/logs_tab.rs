@@ -66,12 +66,12 @@ pub(super) fn draw_logs_tab(ui: &mut egui::Ui, state: &mut LogsUiState) {
     }
 
     let current_rev = log_store::revision();
-    if current_rev != state.cached_rev {
-        if let Some((rev, entries)) = log_store::try_snapshot() {
-            state.cached_rev = rev;
-            state.cached_sources = log_store::distinct_sources(&entries);
-            state.cached_entries = entries;
-        }
+    if current_rev != state.cached_rev
+        && let Some((rev, entries)) = log_store::try_snapshot()
+    {
+        state.cached_rev = rev;
+        state.cached_sources = log_store::distinct_sources(&entries);
+        state.cached_entries = entries;
     }
 
     let filtered_count = log_store::filter_entries(&state.cached_entries, &state.filter).len();

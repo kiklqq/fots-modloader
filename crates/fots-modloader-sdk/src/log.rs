@@ -24,11 +24,11 @@ fn state() -> &'static LogState {
 /// Initialize (or reopen/truncate) the global log file, creating parent directories if needed.
 pub fn init_log(path: impl AsRef<Path>) -> Result<(), String> {
     let path = path.as_ref();
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent)
-                .map_err(|e| format!("failed to create log directory {}: {e}", parent.display()))?;
-        }
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("failed to create log directory {}: {e}", parent.display()))?;
     }
     let file = OpenOptions::new()
         .create(true)

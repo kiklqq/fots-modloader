@@ -159,9 +159,11 @@ fn keep_prev_rotates_latest_to_prev_log() {
         let mut f = prepare_log_file(&latest, LogRotation::KeepPrev).unwrap();
         writeln!(f, "second run").unwrap();
     }
-    assert!(fs::read_to_string(dir.join("prev.log"))
-        .unwrap()
-        .contains("first run"));
+    assert!(
+        fs::read_to_string(dir.join("prev.log"))
+            .unwrap()
+            .contains("first run")
+    );
     assert!(fs::read_to_string(&latest).unwrap().contains("second run"));
     let _ = fs::remove_dir_all(&dir);
 }

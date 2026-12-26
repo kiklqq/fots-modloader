@@ -173,15 +173,14 @@ pub(super) fn parse_dump_types(dump_text: &str) -> (Vec<TypeEntry>, usize) {
             in_fields = true;
         } else if trimmed == "// Properties" || trimmed == "// Methods" {
             in_fields = false;
-        } else if in_fields {
-            if let Some(field) = parse_field_line(trimmed) {
-                if let Some(t) = active_type.as_mut() {
-                    if field.is_static {
-                        t.static_fields.push(field);
-                    } else {
-                        t.instance_fields.push(field);
-                    }
-                }
+        } else if in_fields
+            && let Some(field) = parse_field_line(trimmed)
+            && let Some(t) = active_type.as_mut()
+        {
+            if field.is_static {
+                t.static_fields.push(field);
+            } else {
+                t.instance_fields.push(field);
             }
         }
     }
@@ -198,12 +197,11 @@ pub(super) fn parse_dump_types(dump_text: &str) -> (Vec<TypeEntry>, usize) {
         }
     }
     for t in &mut raw_types {
-        if t.namespace.is_empty() {
-            if let Some((outer, _)) = t.name.split_once('.') {
-                if let Some(parent_ns) = top_ns_map.get(&(t.assembly.clone(), outer.to_string())) {
-                    t.namespace = parent_ns.clone();
-                }
-            }
+        if t.namespace.is_empty()
+            && let Some((outer, _)) = t.name.split_once('.')
+            && let Some(parent_ns) = top_ns_map.get(&(t.assembly.clone(), outer.to_string()))
+        {
+            t.namespace = parent_ns.clone();
         }
     }
 

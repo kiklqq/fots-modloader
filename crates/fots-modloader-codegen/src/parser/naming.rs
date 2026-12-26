@@ -50,10 +50,8 @@ pub(super) fn is_compiler_generated_type(name: &str) -> bool {
 pub fn to_screaming_snake(raw: &str) -> String {
     let mut s = raw.trim().to_string();
     let is_backing = s.ends_with("k__BackingField") && s.starts_with('<');
-    if is_backing {
-        if let Some(end) = s.find('>') {
-            s = format!("{}_backing", &s[1..end]);
-        }
+    if is_backing && let Some(end) = s.find('>') {
+        s = format!("{}_backing", &s[1..end]);
     }
     if s == ".ctor" {
         return "CTOR".to_string();

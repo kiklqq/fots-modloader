@@ -1,11 +1,11 @@
 //! Minimal offscreen preview facade for rendering the real overlay UI in standalone examples.
 
-pub use super::{apply_theme, ModLoaderSubtab, OverlayTheme, UI_API};
+pub use super::{ModLoaderSubtab, OverlayTheme, UI_API, apply_theme};
 pub const TAB_MODLOADER: u32 = super::tabs::TAB_MODLOADER;
 
-use super::chat::{draw_chat_hud_with_state, ChatHudState, DEFAULT_CHAT_FONT_SIZE};
-use super::tabs::{draw_overlay_frame, LoaderUiState};
 use super::UiTabEntry;
+use super::chat::{ChatHudState, DEFAULT_CHAT_FONT_SIZE, draw_chat_hud_with_state};
+use super::tabs::{LoaderUiState, draw_overlay_frame};
 use crate::plugins::PluginUiRow;
 use fots_modloader_abi::UiTabDrawFn;
 use std::time::Instant;

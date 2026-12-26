@@ -1,7 +1,7 @@
 //! Lock-free MPSC queue for marshaling work onto the Unity main thread (`GameManager::Update`).
 
 use crate::safety::guard_ffi;
-use crossbeam_channel::{unbounded, Receiver, Sender};
+use crossbeam_channel::{Receiver, Sender, unbounded};
 use std::sync::OnceLock;
 
 type MainThreadTask = Box<dyn FnOnce() + Send + 'static>;

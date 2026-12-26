@@ -1,10 +1,10 @@
 //! Bottom-left multiplayer `T` quick-chat HUD, `/me` & `*` action parser, and chat key routing.
 
 use super::wndproc::{
-    push_clipboard_paste_event, push_input_event, translate_vk, Utf16CharDecoder,
+    Utf16CharDecoder, push_clipboard_paste_event, push_input_event, translate_vk,
 };
 use crate::host_api;
-use core::ffi::{c_char, c_void, CStr};
+use core::ffi::{CStr, c_char, c_void};
 use egui::{Color32, CornerRadius, Event, Frame, Key, Margin, Modifiers, RichText, Stroke, Vec2};
 use fots_modloader_abi::ChatSendFn;
 use fots_modloader_sdk::log;
@@ -298,17 +298,19 @@ pub unsafe fn register_chat_sink(on_send: ChatSendFn, user_data: *mut c_void) {
 /// # Safety
 /// Non-null `sender_utf8` and `text_utf8` pointers must reference valid NUL-terminated C strings.
 pub unsafe fn push_chat_line(sender_utf8: *const c_char, text_utf8: *const c_char) {
-    if text_utf8.is_null() {
-        return;
+    unsafe {
+        if text_utf8.is_null() {
+            return;
+        }
+        let sender = if sender_utf8.is_null() {
+            String::new()
+        } else {
+            CStr::from_ptr(sender_utf8).to_string_lossy().into_owned()
+        };
+        let text = CStr::from_ptr(text_utf8).to_string_lossy().into_owned();
+        let mut hud = chat_hud().lock().unwrap_or_else(|e| e.into_inner());
+        hud.push_line(sender, text, Instant::now());
     }
-    let sender = if sender_utf8.is_null() {
-        String::new()
-    } else {
-        CStr::from_ptr(sender_utf8).to_string_lossy().into_owned()
-    };
-    let text = CStr::from_ptr(text_utf8).to_string_lossy().into_owned();
-    let mut hud = chat_hud().lock().unwrap_or_else(|e| e.into_inner());
-    hud.push_line(sender, text, Instant::now());
 }
 
 fn invoke_chat_send(text: &str) {

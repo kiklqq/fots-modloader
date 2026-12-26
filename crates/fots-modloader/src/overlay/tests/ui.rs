@@ -1,11 +1,11 @@
 use super::{find_text_rect_in_shapes, primary_click_events};
 use crate::log_store;
+use crate::overlay::UiTabEntry;
 use crate::overlay::hud::SmoothedHudMetrics;
 use crate::overlay::tabs::{
-    draw_overlay_frame, LoaderUiState, ModLoaderSubtab, TAB_KEY_MODLOADER, TAB_MODLOADER,
+    LoaderUiState, ModLoaderSubtab, TAB_KEY_MODLOADER, TAB_MODLOADER, draw_overlay_frame,
 };
 use crate::overlay::theme::{apply_overlay_theme, fps_color};
-use crate::overlay::UiTabEntry;
 use crate::plugins::{PhaseStatus, PluginUiRow};
 use core::ffi::c_void;
 use egui::{Color32, Event, Pos2, RawInput, Rect, Vec2};
@@ -26,11 +26,13 @@ struct TestWidgetState {
 }
 
 unsafe extern "C" fn card_body_cb(ui: *mut c_void, api: *const UiApi, user_data: *mut c_void) {
-    let state = &mut *(user_data as *mut TestWidgetState);
-    let api = &*api;
-    state.cards_drawn += 1;
-    let lbl = CString::new("Grid Cell").unwrap();
-    (api.label)(ui, lbl.as_ptr());
+    unsafe {
+        let state = &mut *(user_data as *mut TestWidgetState);
+        let api = &*api;
+        state.cards_drawn += 1;
+        let lbl = CString::new("Grid Cell").unwrap();
+        (api.label)(ui, lbl.as_ptr());
+    }
 }
 
 unsafe extern "C" fn column_cell_cb(
@@ -39,10 +41,12 @@ unsafe extern "C" fn column_cell_cb(
     col_idx: usize,
     user_data: *mut c_void,
 ) {
-    let state = &mut *(user_data as *mut TestWidgetState);
-    let api = &*api;
-    state.columns_seen.push(col_idx);
-    (api.card_begin)(ui, card_body_cb, user_data);
+    unsafe {
+        let state = &mut *(user_data as *mut TestWidgetState);
+        let api = &*api;
+        state.columns_seen.push(col_idx);
+        (api.card_begin)(ui, card_body_cb, user_data);
+    }
 }
 
 unsafe extern "C" fn child_horizontal_cb(
@@ -50,13 +54,15 @@ unsafe extern "C" fn child_horizontal_cb(
     api: *const UiApi,
     user_data: *mut c_void,
 ) {
-    let state = &mut *(user_data as *mut TestWidgetState);
-    let api = &*api;
-    state.horizontal_ran = true;
-    let lbl = CString::new("Horizontal child").unwrap();
-    let btn = CString::new("Inline Button").unwrap();
-    (api.label)(ui, lbl.as_ptr());
-    let _ = (api.button)(ui, btn.as_ptr());
+    unsafe {
+        let state = &mut *(user_data as *mut TestWidgetState);
+        let api = &*api;
+        state.horizontal_ran = true;
+        let lbl = CString::new("Horizontal child").unwrap();
+        let btn = CString::new("Inline Button").unwrap();
+        (api.label)(ui, lbl.as_ptr());
+        let _ = (api.button)(ui, btn.as_ptr());
+    }
 }
 
 unsafe extern "C" fn child_collapsing_cb(
@@ -64,72 +70,76 @@ unsafe extern "C" fn child_collapsing_cb(
     api: *const UiApi,
     user_data: *mut c_void,
 ) {
-    let state = &mut *(user_data as *mut TestWidgetState);
-    let api = &*api;
-    state.collapsing_ran = true;
-    let lbl = CString::new("Inside collapsing header").unwrap();
-    (api.colored_label)(ui, 95, 220, 120, lbl.as_ptr());
+    unsafe {
+        let state = &mut *(user_data as *mut TestWidgetState);
+        let api = &*api;
+        state.collapsing_ran = true;
+        let lbl = CString::new("Inside collapsing header").unwrap();
+        (api.colored_label)(ui, 95, 220, 120, lbl.as_ptr());
+    }
 }
 
 unsafe extern "C" fn test_tab_draw(ui: *mut c_void, api: *const UiApi, user_data: *mut c_void) {
-    let state = &mut *(user_data as *mut TestWidgetState);
-    let api = &*api;
+    unsafe {
+        let state = &mut *(user_data as *mut TestWidgetState);
+        let api = &*api;
 
-    let heading = CString::new("Plugin Test Tab").unwrap();
-    let label = CString::new("Plain label").unwrap();
-    let colored = CString::new("Colored label").unwrap();
-    let button = CString::new("Click Me").unwrap();
-    let checkbox = CString::new("Enable Feature").unwrap();
-    let slider_f = CString::new("Scale").unwrap();
-    let slider_i = CString::new("Substeps").unwrap();
-    let input_lbl = CString::new("Host").unwrap();
-    let progress_txt = CString::new("65%").unwrap();
-    let collapse_title = CString::new("Advanced").unwrap();
+        let heading = CString::new("Plugin Test Tab").unwrap();
+        let label = CString::new("Plain label").unwrap();
+        let colored = CString::new("Colored label").unwrap();
+        let button = CString::new("Click Me").unwrap();
+        let checkbox = CString::new("Enable Feature").unwrap();
+        let slider_f = CString::new("Scale").unwrap();
+        let slider_i = CString::new("Substeps").unwrap();
+        let input_lbl = CString::new("Host").unwrap();
+        let progress_txt = CString::new("65%").unwrap();
+        let collapse_title = CString::new("Advanced").unwrap();
 
-    (api.heading)(ui, heading.as_ptr());
-    (api.label)(ui, label.as_ptr());
-    (api.colored_label)(ui, 240, 200, 80, colored.as_ptr());
-    (api.separator)(ui);
-    let _ = (api.button)(ui, button.as_ptr());
-    let _ = (api.checkbox)(ui, checkbox.as_ptr(), &mut state.checked);
-    let _ = (api.slider_f32)(ui, slider_f.as_ptr(), &mut state.float_val, 0.0, 2.0);
-    let _ = (api.slider_i32)(ui, slider_i.as_ptr(), &mut state.int_val, 0, 8);
-    let _ = (api.text_input)(
-        ui,
-        input_lbl.as_ptr(),
-        state.text_buf.as_mut_ptr(),
-        state.text_buf.len(),
-        &mut state.text_len,
-    );
-    let samples = [8.0f32, 12.5, 16.6, 14.2, 22.0, 15.1];
-    (api.sparkline)(ui, samples.as_ptr(), samples.len(), 33.3, 48.0);
-    (api.progress_bar)(ui, 0.65, progress_txt.as_ptr());
-    (api.horizontal_begin)(ui, child_horizontal_cb, user_data);
-    (api.collapsing)(
-        ui,
-        collapse_title.as_ptr(),
-        1,
-        child_collapsing_cb,
-        user_data,
-    );
-    let tab_lbl = CString::new("Subtab").unwrap();
-    let _ = (api.selectable_tab)(ui, tab_lbl.as_ptr(), 1);
-    let combo_lbl = CString::new("Preset:").unwrap();
-    let item_a = CString::new("Isabelle").unwrap();
-    let item_b = CString::new("Virginia").unwrap();
-    let item_ptrs = [item_a.as_ptr(), item_b.as_ptr()];
-    let mut selected_idx = 0usize;
-    let _ = (api.combo_box)(
-        ui,
-        combo_lbl.as_ptr(),
-        item_ptrs.as_ptr(),
-        item_ptrs.len(),
-        &mut selected_idx,
-    );
-    (api.draw_native_texture)(ui, core::ptr::null_mut(), 36.0, 36.0, 0.0, 0.0, 1.0, 1.0);
-    (api.columns)(ui, 4, column_cell_cb, user_data);
-    let _ = (api.gpu_frame_ms)();
-    let _ = (api.present_frame_ms)();
+        (api.heading)(ui, heading.as_ptr());
+        (api.label)(ui, label.as_ptr());
+        (api.colored_label)(ui, 240, 200, 80, colored.as_ptr());
+        (api.separator)(ui);
+        let _ = (api.button)(ui, button.as_ptr());
+        let _ = (api.checkbox)(ui, checkbox.as_ptr(), &mut state.checked);
+        let _ = (api.slider_f32)(ui, slider_f.as_ptr(), &mut state.float_val, 0.0, 2.0);
+        let _ = (api.slider_i32)(ui, slider_i.as_ptr(), &mut state.int_val, 0, 8);
+        let _ = (api.text_input)(
+            ui,
+            input_lbl.as_ptr(),
+            state.text_buf.as_mut_ptr(),
+            state.text_buf.len(),
+            &mut state.text_len,
+        );
+        let samples = [8.0f32, 12.5, 16.6, 14.2, 22.0, 15.1];
+        (api.sparkline)(ui, samples.as_ptr(), samples.len(), 33.3, 48.0);
+        (api.progress_bar)(ui, 0.65, progress_txt.as_ptr());
+        (api.horizontal_begin)(ui, child_horizontal_cb, user_data);
+        (api.collapsing)(
+            ui,
+            collapse_title.as_ptr(),
+            1,
+            child_collapsing_cb,
+            user_data,
+        );
+        let tab_lbl = CString::new("Subtab").unwrap();
+        let _ = (api.selectable_tab)(ui, tab_lbl.as_ptr(), 1);
+        let combo_lbl = CString::new("Preset:").unwrap();
+        let item_a = CString::new("Isabelle").unwrap();
+        let item_b = CString::new("Virginia").unwrap();
+        let item_ptrs = [item_a.as_ptr(), item_b.as_ptr()];
+        let mut selected_idx = 0usize;
+        let _ = (api.combo_box)(
+            ui,
+            combo_lbl.as_ptr(),
+            item_ptrs.as_ptr(),
+            item_ptrs.len(),
+            &mut selected_idx,
+        );
+        (api.draw_native_texture)(ui, core::ptr::null_mut(), 36.0, 36.0, 0.0, 0.0, 1.0, 1.0);
+        (api.columns)(ui, 4, column_cell_cb, user_data);
+        let _ = (api.gpu_frame_ms)();
+        let _ = (api.present_frame_ms)();
+    }
 }
 
 #[test]
@@ -259,16 +269,20 @@ fn headless_egui_renders_live_logs_tab_with_filters_and_config() {
         loader_state.logs.cached_entries.len() >= 5,
         "Logs sub-tab must snapshot ring buffer entries"
     );
-    assert!(loader_state
-        .logs
-        .cached_sources
-        .iter()
-        .any(|s| s == "portable"));
-    assert!(loader_state
-        .logs
-        .cached_sources
-        .iter()
-        .any(|s| s == "multiplayer"));
+    assert!(
+        loader_state
+            .logs
+            .cached_sources
+            .iter()
+            .any(|s| s == "portable")
+    );
+    assert!(
+        loader_state
+            .logs
+            .cached_sources
+            .iter()
+            .any(|s| s == "multiplayer")
+    );
 
     // Frame 2: apply source + min_level + search filter and re-render
     loader_state.logs.filter.source = Some("multiplayer".to_string());
@@ -330,10 +344,12 @@ fn headless_egui_detached_popout_windows_and_dock_back() {
         api: *const UiApi,
         user_data: *mut c_void,
     ) {
-        let counter = &*(user_data as *const AtomicU32);
-        counter.fetch_add(1, Ordering::Relaxed);
-        let lbl = CString::new("Detached Plugin Content").unwrap();
-        ((*api).label)(ui, lbl.as_ptr());
+        unsafe {
+            let counter = &*(user_data as *const AtomicU32);
+            counter.fetch_add(1, Ordering::Relaxed);
+            let lbl = CString::new("Detached Plugin Content").unwrap();
+            ((*api).label)(ui, lbl.as_ptr());
+        }
     }
 
     let ctx = egui::Context::default();
@@ -490,29 +506,30 @@ fn sanitize_native_texture_uv_preserves_unity_v_flipped_and_rejects_degenerate()
     let mut top_v = None;
     let mut bot_v = None;
     for prim in prims {
-        if let egui::epaint::Primitive::Mesh(mesh) = prim.primitive {
-            if mesh.texture_id == egui::TextureId::User(1) && !mesh.vertices.is_empty() {
-                let min_y = mesh
-                    .vertices
-                    .iter()
-                    .map(|v| v.pos.y)
-                    .fold(f32::INFINITY, f32::min);
-                let max_y = mesh
-                    .vertices
-                    .iter()
-                    .map(|v| v.pos.y)
-                    .fold(f32::NEG_INFINITY, f32::max);
-                top_v = mesh
-                    .vertices
-                    .iter()
-                    .find(|v| (v.pos.y - min_y).abs() < 1e-3)
-                    .map(|v| v.uv.y);
-                bot_v = mesh
-                    .vertices
-                    .iter()
-                    .find(|v| (v.pos.y - max_y).abs() < 1e-3)
-                    .map(|v| v.uv.y);
-            }
+        if let egui::epaint::Primitive::Mesh(mesh) = prim.primitive
+            && mesh.texture_id == egui::TextureId::User(1)
+            && !mesh.vertices.is_empty()
+        {
+            let min_y = mesh
+                .vertices
+                .iter()
+                .map(|v| v.pos.y)
+                .fold(f32::INFINITY, f32::min);
+            let max_y = mesh
+                .vertices
+                .iter()
+                .map(|v| v.pos.y)
+                .fold(f32::NEG_INFINITY, f32::max);
+            top_v = mesh
+                .vertices
+                .iter()
+                .find(|v| (v.pos.y - min_y).abs() < 1e-3)
+                .map(|v| v.uv.y);
+            bot_v = mesh
+                .vertices
+                .iter()
+                .find(|v| (v.pos.y - max_y).abs() < 1e-3)
+                .map(|v| v.uv.y);
         }
     }
     // Verify egui::Image tessellates a flipped V rect cleanly (top vertices get v≈0.75, bottom get v≈0.25).
@@ -558,7 +575,7 @@ fn fit_centered_icon_rect_preserves_aspect_ratio_inside_uniform_tile() {
 
 #[test]
 fn ui_api_splits_imgui_style_hash_ids_without_leaking_onto_screen() {
-    use crate::overlay::ui_api::{split_label_and_id, UI_API};
+    use crate::overlay::ui_api::{UI_API, split_label_and_id};
 
     assert_eq!(split_label_and_id("Join##room_2"), ("Join", Some("room_2")));
     assert_eq!(
@@ -571,15 +588,17 @@ fn ui_api_splits_imgui_style_hash_ids_without_leaking_onto_screen() {
 
     unsafe extern "C" fn noop_child(_ui: *mut c_void, _api: *const UiApi, _ud: *mut c_void) {}
     unsafe extern "C" fn room_cards_tab(ui: *mut c_void, api: *const UiApi, _ud: *mut c_void) {
-        let api = &*api;
-        for room_id in [1u16, 2u16] {
-            let roster = CString::new(format!("Players (1)##room_roster_{room_id}")).unwrap();
-            let join = CString::new(format!("Join##room_{room_id}")).unwrap();
-            let chk = CString::new(format!("Ready##room_chk_{room_id}")).unwrap();
-            let mut val = 0u8;
-            (api.collapsing)(ui, roster.as_ptr(), 0, noop_child, core::ptr::null_mut());
-            let _ = (api.checkbox)(ui, chk.as_ptr(), &mut val);
-            let _ = (api.button)(ui, join.as_ptr());
+        unsafe {
+            let api = &*api;
+            for room_id in [1u16, 2u16] {
+                let roster = CString::new(format!("Players (1)##room_roster_{room_id}")).unwrap();
+                let join = CString::new(format!("Join##room_{room_id}")).unwrap();
+                let chk = CString::new(format!("Ready##room_chk_{room_id}")).unwrap();
+                let mut val = 0u8;
+                (api.collapsing)(ui, roster.as_ptr(), 0, noop_child, core::ptr::null_mut());
+                let _ = (api.checkbox)(ui, chk.as_ptr(), &mut val);
+                let _ = (api.button)(ui, join.as_ptr());
+            }
         }
     }
 

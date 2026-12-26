@@ -117,13 +117,15 @@ unsafe impl Sync for Il2CppApi {}
 static GLOBAL_API: OnceLock<Il2CppApi> = OnceLock::new();
 
 unsafe fn resolve_export<T>(module: HMODULE, name_nul: &'static [u8]) -> Result<T, String> {
-    let proc = GetProcAddress(module, name_nul.as_ptr());
-    match proc {
-        Some(f) => Ok(core::mem::transmute_copy(&f)),
-        None => {
-            let name = core::str::from_utf8(&name_nul[..name_nul.len().saturating_sub(1)])
-                .unwrap_or("<invalid>");
-            Err(format!("missing GameAssembly.dll export: {name}"))
+    unsafe {
+        let proc = GetProcAddress(module, name_nul.as_ptr());
+        match proc {
+            Some(f) => Ok(core::mem::transmute_copy(&f)),
+            None => {
+                let name = core::str::from_utf8(&name_nul[..name_nul.len().saturating_sub(1)])
+                    .unwrap_or("<invalid>");
+                Err(format!("missing GameAssembly.dll export: {name}"))
+            }
         }
     }
 }
@@ -134,63 +136,71 @@ impl Il2CppApi {
     /// # Safety
     /// `module` must be a valid loaded `GameAssembly.dll` handle.
     pub unsafe fn load(module: HMODULE) -> Result<Self, String> {
-        if module.is_null() {
-            return Err("GameAssembly.dll module handle is null".to_string());
+        unsafe {
+            if module.is_null() {
+                return Err("GameAssembly.dll module handle is null".to_string());
+            }
+            Ok(Self {
+                module_base: module as usize,
+                il2cpp_init: resolve_export(module, b"il2cpp_init\0")?,
+                il2cpp_shutdown: resolve_export(module, b"il2cpp_shutdown\0")?,
+                il2cpp_domain_get: resolve_export(module, b"il2cpp_domain_get\0")?,
+                il2cpp_domain_get_assemblies: resolve_export(
+                    module,
+                    b"il2cpp_domain_get_assemblies\0",
+                )?,
+                il2cpp_assembly_get_image: resolve_export(module, b"il2cpp_assembly_get_image\0")?,
+                il2cpp_image_get_name: resolve_export(module, b"il2cpp_image_get_name\0")?,
+                il2cpp_class_from_name: resolve_export(module, b"il2cpp_class_from_name\0")?,
+                il2cpp_class_get_name: resolve_export(module, b"il2cpp_class_get_name\0")?,
+                il2cpp_class_get_namespace: resolve_export(
+                    module,
+                    b"il2cpp_class_get_namespace\0",
+                )?,
+                il2cpp_class_get_type: resolve_export(module, b"il2cpp_class_get_type\0")?,
+                il2cpp_type_get_object: resolve_export(module, b"il2cpp_type_get_object\0")?,
+                il2cpp_class_get_method_from_name: resolve_export(
+                    module,
+                    b"il2cpp_class_get_method_from_name\0",
+                )?,
+                il2cpp_class_get_methods: resolve_export(module, b"il2cpp_class_get_methods\0")?,
+                il2cpp_resolve_icall: resolve_export(module, b"il2cpp_resolve_icall\0")?,
+                il2cpp_class_get_field_from_name: resolve_export(
+                    module,
+                    b"il2cpp_class_get_field_from_name\0",
+                )?,
+                il2cpp_field_get_offset: resolve_export(module, b"il2cpp_field_get_offset\0")?,
+                il2cpp_field_static_get_value: resolve_export(
+                    module,
+                    b"il2cpp_field_static_get_value\0",
+                )?,
+                il2cpp_field_static_set_value: resolve_export(
+                    module,
+                    b"il2cpp_field_static_set_value\0",
+                )?,
+                il2cpp_object_new: resolve_export(module, b"il2cpp_object_new\0")?,
+                il2cpp_object_get_class: resolve_export(module, b"il2cpp_object_get_class\0")?,
+                il2cpp_runtime_invoke: resolve_export(module, b"il2cpp_runtime_invoke\0")?,
+                il2cpp_string_new: resolve_export(module, b"il2cpp_string_new\0")?,
+                il2cpp_string_new_utf16: resolve_export(module, b"il2cpp_string_new_utf16\0")?,
+                il2cpp_string_chars: resolve_export(module, b"il2cpp_string_chars\0")?,
+                il2cpp_string_length: resolve_export(module, b"il2cpp_string_length\0")?,
+                il2cpp_thread_attach: resolve_export(module, b"il2cpp_thread_attach\0")?,
+                il2cpp_thread_detach: resolve_export(module, b"il2cpp_thread_detach\0")?,
+                il2cpp_gchandle_new: resolve_export(module, b"il2cpp_gchandle_new\0")?,
+                il2cpp_gchandle_get_target: resolve_export(
+                    module,
+                    b"il2cpp_gchandle_get_target\0",
+                )?,
+                il2cpp_gchandle_free: resolve_export(module, b"il2cpp_gchandle_free\0")?,
+                il2cpp_gc_wbarrier_set_field: resolve_export(
+                    module,
+                    b"il2cpp_gc_wbarrier_set_field\0",
+                )?,
+                il2cpp_array_new: resolve_export(module, b"il2cpp_array_new\0")?,
+                il2cpp_array_length: resolve_export(module, b"il2cpp_array_length\0")?,
+            })
         }
-        Ok(Self {
-            module_base: module as usize,
-            il2cpp_init: resolve_export(module, b"il2cpp_init\0")?,
-            il2cpp_shutdown: resolve_export(module, b"il2cpp_shutdown\0")?,
-            il2cpp_domain_get: resolve_export(module, b"il2cpp_domain_get\0")?,
-            il2cpp_domain_get_assemblies: resolve_export(
-                module,
-                b"il2cpp_domain_get_assemblies\0",
-            )?,
-            il2cpp_assembly_get_image: resolve_export(module, b"il2cpp_assembly_get_image\0")?,
-            il2cpp_image_get_name: resolve_export(module, b"il2cpp_image_get_name\0")?,
-            il2cpp_class_from_name: resolve_export(module, b"il2cpp_class_from_name\0")?,
-            il2cpp_class_get_name: resolve_export(module, b"il2cpp_class_get_name\0")?,
-            il2cpp_class_get_namespace: resolve_export(module, b"il2cpp_class_get_namespace\0")?,
-            il2cpp_class_get_type: resolve_export(module, b"il2cpp_class_get_type\0")?,
-            il2cpp_type_get_object: resolve_export(module, b"il2cpp_type_get_object\0")?,
-            il2cpp_class_get_method_from_name: resolve_export(
-                module,
-                b"il2cpp_class_get_method_from_name\0",
-            )?,
-            il2cpp_class_get_methods: resolve_export(module, b"il2cpp_class_get_methods\0")?,
-            il2cpp_resolve_icall: resolve_export(module, b"il2cpp_resolve_icall\0")?,
-            il2cpp_class_get_field_from_name: resolve_export(
-                module,
-                b"il2cpp_class_get_field_from_name\0",
-            )?,
-            il2cpp_field_get_offset: resolve_export(module, b"il2cpp_field_get_offset\0")?,
-            il2cpp_field_static_get_value: resolve_export(
-                module,
-                b"il2cpp_field_static_get_value\0",
-            )?,
-            il2cpp_field_static_set_value: resolve_export(
-                module,
-                b"il2cpp_field_static_set_value\0",
-            )?,
-            il2cpp_object_new: resolve_export(module, b"il2cpp_object_new\0")?,
-            il2cpp_object_get_class: resolve_export(module, b"il2cpp_object_get_class\0")?,
-            il2cpp_runtime_invoke: resolve_export(module, b"il2cpp_runtime_invoke\0")?,
-            il2cpp_string_new: resolve_export(module, b"il2cpp_string_new\0")?,
-            il2cpp_string_new_utf16: resolve_export(module, b"il2cpp_string_new_utf16\0")?,
-            il2cpp_string_chars: resolve_export(module, b"il2cpp_string_chars\0")?,
-            il2cpp_string_length: resolve_export(module, b"il2cpp_string_length\0")?,
-            il2cpp_thread_attach: resolve_export(module, b"il2cpp_thread_attach\0")?,
-            il2cpp_thread_detach: resolve_export(module, b"il2cpp_thread_detach\0")?,
-            il2cpp_gchandle_new: resolve_export(module, b"il2cpp_gchandle_new\0")?,
-            il2cpp_gchandle_get_target: resolve_export(module, b"il2cpp_gchandle_get_target\0")?,
-            il2cpp_gchandle_free: resolve_export(module, b"il2cpp_gchandle_free\0")?,
-            il2cpp_gc_wbarrier_set_field: resolve_export(
-                module,
-                b"il2cpp_gc_wbarrier_set_field\0",
-            )?,
-            il2cpp_array_new: resolve_export(module, b"il2cpp_array_new\0")?,
-            il2cpp_array_length: resolve_export(module, b"il2cpp_array_length\0")?,
-        })
     }
 
     /// Initialize global `Il2CppApi` singleton once.
@@ -198,12 +208,14 @@ impl Il2CppApi {
     /// # Safety
     /// `module` must be a valid `GameAssembly.dll` handle.
     pub unsafe fn init_global(module: HMODULE) -> Result<&'static Self, String> {
-        if let Some(existing) = GLOBAL_API.get() {
-            return Ok(existing);
+        unsafe {
+            if let Some(existing) = GLOBAL_API.get() {
+                return Ok(existing);
+            }
+            let loaded = Self::load(module)?;
+            let _ = GLOBAL_API.set(loaded);
+            Ok(GLOBAL_API.get().expect("GLOBAL_API initialized"))
         }
-        let loaded = Self::load(module)?;
-        let _ = GLOBAL_API.set(loaded);
-        Ok(GLOBAL_API.get().expect("GLOBAL_API initialized"))
     }
 
     /// Return the initialized global API table, if available.

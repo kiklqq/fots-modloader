@@ -8,15 +8,15 @@ mod format;
 mod tests;
 
 pub use config::{
-    format_sdk_config, level_to_lower, level_to_sink_u32, level_to_upper,
-    load_or_create_sdk_config, parse_level, parse_sdk_config, save_sdk_config, sdk_config_path,
-    LogConfig, LogFormat, LogRotation, SdkLogConfig,
+    LogConfig, LogFormat, LogRotation, SdkLogConfig, format_sdk_config, level_to_lower,
+    level_to_sink_u32, level_to_upper, load_or_create_sdk_config, parse_level, parse_sdk_config,
+    save_sdk_config, sdk_config_path,
 };
 pub use format::format_jsonl_line;
 pub use tracing::Level;
 
-use crossbeam_channel::{bounded, Receiver, Sender, TrySendError};
-use format::{flush_repeats, write_record, WriterRecord};
+use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
+use format::{WriterRecord, flush_repeats, write_record};
 use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
 use std::fs::{self, File, OpenOptions};
@@ -135,15 +135,14 @@ fn writer_loop(mut file: File, rx: Receiver<WriterMsg>) {
         match rx.recv_timeout(Duration::from_millis(50)) {
             Ok(WriterMsg::Record(rec)) => {
                 let dedup = dedup_enabled();
-                if dedup {
-                    if let Some(prev) = last_rec.as_mut() {
-                        if prev.same_content(&rec) {
-                            prev.ts_ms = rec.ts_ms;
-                            prev.tid = rec.tid;
-                            repeat_count += 1;
-                            continue;
-                        }
-                    }
+                if dedup
+                    && let Some(prev) = last_rec.as_mut()
+                    && prev.same_content(&rec)
+                {
+                    prev.ts_ms = rec.ts_ms;
+                    prev.tid = rec.tid;
+                    repeat_count += 1;
+                    continue;
                 }
                 flush_repeats(&mut file, &last_rec, &mut repeat_count);
                 write_record(&mut file, &rec, log_format());

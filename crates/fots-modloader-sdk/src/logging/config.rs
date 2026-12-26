@@ -1,6 +1,6 @@
 //! SDK logging configuration types and zero-dependency TOML parser/serializer.
 
-use crate::mod_dir::{current_mod_log_file, DEFAULT_LOG_FILENAME};
+use crate::mod_dir::{DEFAULT_LOG_FILENAME, current_mod_log_file};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
@@ -343,10 +343,10 @@ pub fn parse_sdk_config(text: &str) -> SdkLogConfig {
                 }
                 _ => {}
             }
-        } else if section == "levels" {
-            if let Some(lvl) = parse_level(&val) {
-                parsed_levels.insert(key, lvl);
-            }
+        } else if section == "levels"
+            && let Some(lvl) = parse_level(&val)
+        {
+            parsed_levels.insert(key, lvl);
         }
     }
 
@@ -416,10 +416,10 @@ pub fn save_sdk_config(mods_dir: &Path, cfg: &SdkLogConfig) -> Result<(), String
 /// Load `<mods_dir>\data\sdk\config.toml`, or create it with documented defaults if missing.
 pub fn load_or_create_sdk_config(mods_dir: &Path) -> SdkLogConfig {
     let path = sdk_config_path(mods_dir);
-    if path.exists() {
-        if let Ok(text) = fs::read_to_string(&path) {
-            return parse_sdk_config(&text);
-        }
+    if path.exists()
+        && let Ok(text) = fs::read_to_string(&path)
+    {
+        return parse_sdk_config(&text);
     }
     let defaults = SdkLogConfig::default();
     let _ = save_sdk_config(mods_dir, &defaults);

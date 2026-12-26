@@ -17,34 +17,33 @@ pub mod win_str;
 pub use bootstrap::{BootstrapConfig, LifecycleCallbacks};
 pub use fots_modloader_il2cpp::{Il2CppApi, Il2CppObject, MethodInfo, Quaternion, Scene, Vector3};
 pub use hooks::HookGuard;
-pub use host_log::{FnHostLog, HostLog, HOST_LOG_ERROR, HOST_LOG_INFO, HOST_LOG_WARN};
+pub use host_log::{FnHostLog, HOST_LOG_ERROR, HOST_LOG_INFO, HOST_LOG_WARN, HostLog};
 pub use il2cpp::{
+    CachedMethod, CachedRvaMethod, DictEntry, GcHandle, Il2CppArray, Il2CppClassRef, Il2CppDict,
+    Il2CppList, Il2CppString, Il2CppType, IntoInvokeArg, InvokeArg, ThreadAttachGuard,
     create_il2cpp_string, format_il2cpp_exception, invoke_dynamic_instance, invoke_dynamic_static,
     invoke_raw, read_il2cpp_string, read_object_collection, read_ptr, read_string_field,
-    unbox_value, write_ref_field, CachedMethod, CachedRvaMethod, DictEntry, GcHandle, Il2CppArray,
-    Il2CppClassRef, Il2CppDict, Il2CppList, Il2CppString, Il2CppType, IntoInvokeArg, InvokeArg,
-    ThreadAttachGuard,
+    unbox_value, write_ref_field,
 };
 pub use logging::{
-    apply_sdk_config, clear_mod_level, dedup_enabled, effective_level, elapsed_ms,
-    emergency_log_line, flush_sync, format_jsonl_line, format_sdk_config, init_tracing,
-    is_initialized, load_or_create_sdk_config, log_format, log_structured, parse_level,
-    parse_sdk_config, prepare_log_file, save_sdk_config, sdk_config_path, set_dedup_enabled,
-    set_log_format, set_max_level, set_mod_level, ExternalLogSink, Level, LogConfig, LogFormat,
-    LogRotation, SdkLogConfig, LOG_LEVEL_DEBUG, LOG_LEVEL_ERROR, LOG_LEVEL_INFO, LOG_LEVEL_TRACE,
-    LOG_LEVEL_WARN,
+    ExternalLogSink, LOG_LEVEL_DEBUG, LOG_LEVEL_ERROR, LOG_LEVEL_INFO, LOG_LEVEL_TRACE,
+    LOG_LEVEL_WARN, Level, LogConfig, LogFormat, LogRotation, SdkLogConfig, apply_sdk_config,
+    clear_mod_level, dedup_enabled, effective_level, elapsed_ms, emergency_log_line, flush_sync,
+    format_jsonl_line, format_sdk_config, init_tracing, is_initialized, load_or_create_sdk_config,
+    log_format, log_structured, parse_level, parse_sdk_config, prepare_log_file, save_sdk_config,
+    sdk_config_path, set_dedup_enabled, set_log_format, set_max_level, set_mod_level,
 };
 pub use mod_dir::{
-    current_mod_data_dir, current_mod_dir, current_mod_log_dir, current_mod_log_file,
-    current_module_path, ensure_current_mod_data_dir, ensure_current_mod_dir,
+    DEFAULT_LOG_FILENAME, current_mod_data_dir, current_mod_dir, current_mod_log_dir,
+    current_mod_log_file, current_module_path, ensure_current_mod_data_dir, ensure_current_mod_dir,
     ensure_current_mod_log_dir, init_mod_log, mod_data_dir_for_dll, mod_dir_for_dll,
-    mod_log_dir_for_dll, mod_log_file_for_dll, sdk_log_file_in_mods, DEFAULT_LOG_FILENAME,
+    mod_log_dir_for_dll, mod_log_file_for_dll, sdk_log_file_in_mods,
 };
-pub use queue::{drain_main_thread, enqueue_main_thread, MainThreadQueue};
+pub use queue::{MainThreadQueue, drain_main_thread, enqueue_main_thread};
 pub use safety::{guard_ffi, install_veh, remove_veh};
 pub use unity::{
-    is_unity_object_alive, Behaviour, Component, GameManager, GameObject, Object, PlayerManager,
-    ProtoCharacter, Resources, Transform,
+    Behaviour, Component, GameManager, GameObject, Object, PlayerManager, ProtoCharacter,
+    Resources, Transform, is_unity_object_alive,
 };
 pub use win_str::{to_cstring, wide_nul};
 

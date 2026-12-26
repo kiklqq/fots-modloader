@@ -43,15 +43,17 @@ pub(super) unsafe extern "C" fn draw_profiler_preview_tab(
     api: *const UiApi,
     _user_data: *mut c_void,
 ) {
-    let api = &*api;
-    let h = cstr("Frame Timing (120-sample ring)");
-    let lbl = cstr("Present: 13.89 ms (72.0 FPS) | DX11 GPU: 4.62 ms");
-    (api.heading)(ui, h.as_ptr());
-    (api.label)(ui, lbl.as_ptr());
-    let samples = [
-        13.6f32, 13.8, 14.1, 13.9, 13.7, 14.2, 13.8, 13.9, 14.0, 13.8, 13.9, 13.7,
-    ];
-    (api.sparkline)(ui, samples.as_ptr(), samples.len(), 20.0, 64.0);
+    unsafe {
+        let api = &*api;
+        let h = cstr("Frame Timing (120-sample ring)");
+        let lbl = cstr("Present: 13.89 ms (72.0 FPS) | DX11 GPU: 4.62 ms");
+        (api.heading)(ui, h.as_ptr());
+        (api.label)(ui, lbl.as_ptr());
+        let samples = [
+            13.6f32, 13.8, 14.1, 13.9, 13.7, 14.2, 13.8, 13.9, 14.0, 13.8, 13.9, 13.7,
+        ];
+        (api.sparkline)(ui, samples.as_ptr(), samples.len(), 20.0, 64.0);
+    }
 }
 
 unsafe extern "C" fn draw_mp_subtab_bar(
@@ -59,33 +61,37 @@ unsafe extern "C" fn draw_mp_subtab_bar(
     api: *const UiApi,
     user_data: *mut c_void,
 ) {
-    let api = &*api;
-    let state = &mut *(user_data as *mut MpPreviewState);
-    for (idx, title) in ["Connect", "Players", "Character", "Chat"]
-        .iter()
-        .enumerate()
-    {
-        let ct = cstr(title);
-        let selected = u8::from(state.active_subtab == idx);
-        if (api.selectable_tab)(ui, ct.as_ptr(), selected) != 0 {
-            state.active_subtab = idx;
+    unsafe {
+        let api = &*api;
+        let state = &mut *(user_data as *mut MpPreviewState);
+        for (idx, title) in ["Connect", "Players", "Character", "Chat"]
+            .iter()
+            .enumerate()
+        {
+            let ct = cstr(title);
+            let selected = u8::from(state.active_subtab == idx);
+            if (api.selectable_tab)(ui, ct.as_ptr(), selected) != 0 {
+                state.active_subtab = idx;
+            }
         }
     }
 }
 
 unsafe extern "C" fn draw_mp_host_row(ui: *mut c_void, api: *const UiApi, user_data: *mut c_void) {
-    let api = &*api;
-    let state = &mut *(user_data as *mut MpPreviewState);
-    let lbl = cstr("Port");
-    let btn = cstr("Start Host");
-    let _ = (api.text_input)(
-        ui,
-        lbl.as_ptr(),
-        state.host_port.as_mut_ptr(),
-        state.host_port.len(),
-        &mut state.host_port_len,
-    );
-    let _ = (api.button)(ui, btn.as_ptr());
+    unsafe {
+        let api = &*api;
+        let state = &mut *(user_data as *mut MpPreviewState);
+        let lbl = cstr("Port");
+        let btn = cstr("Start Host");
+        let _ = (api.text_input)(
+            ui,
+            lbl.as_ptr(),
+            state.host_port.as_mut_ptr(),
+            state.host_port.len(),
+            &mut state.host_port_len,
+        );
+        let _ = (api.button)(ui, btn.as_ptr());
+    }
 }
 
 unsafe extern "C" fn draw_mp_connect_row(
@@ -93,20 +99,22 @@ unsafe extern "C" fn draw_mp_connect_row(
     api: *const UiApi,
     user_data: *mut c_void,
 ) {
-    let api = &*api;
-    let state = &mut *(user_data as *mut MpPreviewState);
-    let lbl = cstr("Server");
-    let btn_conn = cstr("Connect");
-    let btn_disc = cstr("Disconnect");
-    let _ = (api.text_input)(
-        ui,
-        lbl.as_ptr(),
-        state.server_addr.as_mut_ptr(),
-        state.server_addr.len(),
-        &mut state.server_addr_len,
-    );
-    let _ = (api.button)(ui, btn_conn.as_ptr());
-    let _ = (api.button)(ui, btn_disc.as_ptr());
+    unsafe {
+        let api = &*api;
+        let state = &mut *(user_data as *mut MpPreviewState);
+        let lbl = cstr("Server");
+        let btn_conn = cstr("Connect");
+        let btn_disc = cstr("Disconnect");
+        let _ = (api.text_input)(
+            ui,
+            lbl.as_ptr(),
+            state.server_addr.as_mut_ptr(),
+            state.server_addr.len(),
+            &mut state.server_addr_len,
+        );
+        let _ = (api.button)(ui, btn_conn.as_ptr());
+        let _ = (api.button)(ui, btn_disc.as_ptr());
+    }
 }
 
 pub(super) unsafe extern "C" fn draw_multiplayer_preview_tab(
@@ -114,37 +122,39 @@ pub(super) unsafe extern "C" fn draw_multiplayer_preview_tab(
     api: *const UiApi,
     user_data: *mut c_void,
 ) {
-    let api = &*api;
-    (api.horizontal_begin)(ui, draw_mp_subtab_bar, user_data);
-    (api.separator)(ui);
+    unsafe {
+        let api = &*api;
+        (api.horizontal_begin)(ui, draw_mp_subtab_bar, user_data);
+        (api.separator)(ui);
 
-    let host_h = cstr("Host");
-    (api.heading)(ui, host_h.as_ptr());
-    (api.horizontal_begin)(ui, draw_mp_host_row, user_data);
+        let host_h = cstr("Host");
+        (api.heading)(ui, host_h.as_ptr());
+        (api.horizontal_begin)(ui, draw_mp_host_row, user_data);
 
-    (api.separator)(ui);
+        (api.separator)(ui);
 
-    let connect_h = cstr("Connect");
-    (api.heading)(ui, connect_h.as_ptr());
-    (api.horizontal_begin)(ui, draw_mp_connect_row, user_data);
+        let connect_h = cstr("Connect");
+        (api.heading)(ui, connect_h.as_ptr());
+        (api.horizontal_begin)(ui, draw_mp_connect_row, user_data);
 
-    (api.separator)(ui);
+        (api.separator)(ui);
 
-    let status = cstr("Status: ONLINE (Client)");
-    (api.colored_label)(ui, 95, 185, 255, status.as_ptr());
+        let status = cstr("Status: ONLINE (Client)");
+        (api.colored_label)(ui, 95, 185, 255, status.as_ptr());
 
-    let sync_ok = cstr("World snapshot synchronized (142/142 entities)");
-    (api.colored_label)(ui, 130, 225, 185, sync_ok.as_ptr());
+        let sync_ok = cstr("World snapshot synchronized (142/142 entities)");
+        (api.colored_label)(ui, 130, 225, 185, sync_ok.as_ptr());
 
-    let peer_line =
-        cstr("Local Peer: #2 | Peers: 3 | Scene: 4 | Hooks: OK | Addr: 192.168.1.42:7777");
-    (api.label)(ui, peer_line.as_ptr());
+        let peer_line =
+            cstr("Local Peer: #2 | Peers: 3 | Scene: 4 | Hooks: OK | Addr: 192.168.1.42:7777");
+        (api.label)(ui, peer_line.as_ptr());
 
-    let barrier = cstr("Loading Barrier: Idle");
-    (api.label)(ui, barrier.as_ptr());
+        let barrier = cstr("Loading Barrier: Idle");
+        (api.label)(ui, barrier.as_ptr());
 
-    let counters = cstr("TX: 1842 pkts (118.4 KiB) | RX: 2910 pkts (264.7 KiB) | Stale Ch0: 0");
-    (api.label)(ui, counters.as_ptr());
+        let counters = cstr("TX: 1842 pkts (118.4 KiB) | RX: 2910 pkts (264.7 KiB) | Stale Ch0: 0");
+        (api.label)(ui, counters.as_ptr());
+    }
 }
 
 pub(super) fn sample_plugins() -> Vec<PluginUiRow> {

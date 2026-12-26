@@ -57,154 +57,166 @@ static INPUT_ACTION_ASSET_DISABLE_METHOD: AtomicUsize = AtomicUsize::new(0);
 
 #[inline]
 unsafe fn read_ptr(base: *mut c_void, offset: usize) -> *mut c_void {
-    fots_modloader_sdk::il2cpp::read_ptr(base as *const Il2CppObject, offset) as *mut c_void
+    unsafe {
+        fots_modloader_sdk::il2cpp::read_ptr(base as *const Il2CppObject, offset) as *mut c_void
+    }
 }
 
 #[inline]
 unsafe fn is_unity_object_alive(ptr: *mut c_void) -> bool {
-    fots_modloader_sdk::unity::is_unity_object_alive(ptr as *const Il2CppObject)
+    unsafe { fots_modloader_sdk::unity::is_unity_object_alive(ptr as *const Il2CppObject) }
 }
 
 /// Resolve the live `Proto.UIManager` on the Unity main thread, validating the cached pointer
 /// with `is_unity_object_alive` and falling back to `GameManager::instance()` after scene loads.
 unsafe fn resolve_live_ui_manager() -> *mut c_void {
-    let cached = UI_MANAGER_PTR.load(Ordering::Acquire) as *mut c_void;
-    if is_unity_object_alive(cached) {
-        return cached;
-    }
-    let Ok(Some(gm)) = fots_modloader_sdk::unity::GameManager::instance() else {
-        return core::ptr::null_mut();
-    };
-    let gm_ptr = gm.as_ptr() as *mut c_void;
-    if !is_unity_object_alive(gm_ptr) {
-        return core::ptr::null_mut();
-    }
-    let player = read_ptr(gm_ptr, offsets::proto::game_manager::instance::LOCAL_PLAYER);
-    if is_unity_object_alive(player) {
-        let ui = read_ptr(player, offsets::proto::player_manager::instance::UI);
-        if is_unity_object_alive(ui) {
-            UI_MANAGER_PTR.store(ui as usize, Ordering::Release);
-            return ui;
+    unsafe {
+        let cached = UI_MANAGER_PTR.load(Ordering::Acquire) as *mut c_void;
+        if is_unity_object_alive(cached) {
+            return cached;
         }
+        let Ok(Some(gm)) = fots_modloader_sdk::unity::GameManager::instance() else {
+            return core::ptr::null_mut();
+        };
+        let gm_ptr = gm.as_ptr() as *mut c_void;
+        if !is_unity_object_alive(gm_ptr) {
+            return core::ptr::null_mut();
+        }
+        let player = read_ptr(gm_ptr, offsets::proto::game_manager::instance::LOCAL_PLAYER);
+        if is_unity_object_alive(player) {
+            let ui = read_ptr(player, offsets::proto::player_manager::instance::UI);
+            if is_unity_object_alive(ui) {
+                UI_MANAGER_PTR.store(ui as usize, Ordering::Release);
+                return ui;
+            }
+        }
+        let default_ui = read_ptr(
+            gm_ptr,
+            offsets::proto::game_manager::instance::DEFAULT_UI_MANAGER,
+        );
+        if is_unity_object_alive(default_ui) {
+            UI_MANAGER_PTR.store(default_ui as usize, Ordering::Release);
+            return default_ui;
+        }
+        core::ptr::null_mut()
     }
-    let default_ui = read_ptr(
-        gm_ptr,
-        offsets::proto::game_manager::instance::DEFAULT_UI_MANAGER,
-    );
-    if is_unity_object_alive(default_ui) {
-        UI_MANAGER_PTR.store(default_ui as usize, Ordering::Release);
-        return default_ui;
-    }
-    core::ptr::null_mut()
 }
 
 unsafe fn resolve_input_action_asset(ui_mgr: *mut c_void) -> *mut c_void {
-    if !is_unity_object_alive(ui_mgr) {
-        return core::ptr::null_mut();
+    unsafe {
+        if !is_unity_object_alive(ui_mgr) {
+            return core::ptr::null_mut();
+        }
+        let player = read_ptr(ui_mgr, offsets::proto::ui_manager::instance::PLAYER);
+        if !is_unity_object_alive(player) {
+            return core::ptr::null_mut();
+        }
+        let action_mgr = read_ptr(
+            player,
+            offsets::proto::player_manager::instance::ACTION_MANAGER_BACKING,
+        );
+        if !is_unity_object_alive(action_mgr) {
+            return core::ptr::null_mut();
+        }
+        let player_actions = read_ptr(
+            action_mgr,
+            offsets::proto::action_manager::instance::ACTIONS,
+        );
+        if player_actions.is_null() {
+            return core::ptr::null_mut();
+        }
+        read_ptr(
+            player_actions,
+            offsets::proto::player_actions::instance::ASSET_BACKING,
+        )
     }
-    let player = read_ptr(ui_mgr, offsets::proto::ui_manager::instance::PLAYER);
-    if !is_unity_object_alive(player) {
-        return core::ptr::null_mut();
-    }
-    let action_mgr = read_ptr(
-        player,
-        offsets::proto::player_manager::instance::ACTION_MANAGER_BACKING,
-    );
-    if !is_unity_object_alive(action_mgr) {
-        return core::ptr::null_mut();
-    }
-    let player_actions = read_ptr(
-        action_mgr,
-        offsets::proto::action_manager::instance::ACTIONS,
-    );
-    if player_actions.is_null() {
-        return core::ptr::null_mut();
-    }
-    read_ptr(
-        player_actions,
-        offsets::proto::player_actions::instance::ASSET_BACKING,
-    )
 }
 
 unsafe fn disable_input_action_asset(ga_base: usize, ui_mgr: *mut c_void) {
-    let asset = resolve_input_action_asset(ui_mgr);
-    if asset.is_null() {
-        return;
-    }
-    if let Some(api) = Il2CppApi::get() {
-        let mut method_addr = INPUT_ACTION_ASSET_DISABLE_METHOD.load(Ordering::Acquire);
-        if method_addr == 0 {
-            let klass = (api.il2cpp_object_get_class)(asset as *const Il2CppObject);
-            if !klass.is_null() {
-                let mi = (api.il2cpp_class_get_method_from_name)(klass, c"Disable".as_ptr(), 0);
-                if !mi.is_null() {
-                    method_addr = mi as usize;
-                    INPUT_ACTION_ASSET_DISABLE_METHOD.store(method_addr, Ordering::Release);
-                }
-            }
-        }
-        if method_addr != 0 {
-            if let Err(err) = invoke_raw(
-                api,
-                method_addr as *const MethodInfo,
-                asset,
-                &mut [],
-                "InputActionAsset::Disable",
-            ) {
-                log::log_warn("cursor", err);
-            }
+    unsafe {
+        let asset = resolve_input_action_asset(ui_mgr);
+        if asset.is_null() {
             return;
         }
+        if let Some(api) = Il2CppApi::get() {
+            let mut method_addr = INPUT_ACTION_ASSET_DISABLE_METHOD.load(Ordering::Acquire);
+            if method_addr == 0 {
+                let klass = (api.il2cpp_object_get_class)(asset as *const Il2CppObject);
+                if !klass.is_null() {
+                    let mi = (api.il2cpp_class_get_method_from_name)(klass, c"Disable".as_ptr(), 0);
+                    if !mi.is_null() {
+                        method_addr = mi as usize;
+                        INPUT_ACTION_ASSET_DISABLE_METHOD.store(method_addr, Ordering::Release);
+                    }
+                }
+            }
+            if method_addr != 0 {
+                if let Err(err) = invoke_raw(
+                    api,
+                    method_addr as *const MethodInfo,
+                    asset,
+                    &mut [],
+                    "InputActionAsset::Disable",
+                ) {
+                    log::log_warn("cursor", err);
+                }
+                return;
+            }
+        }
+        let disable_fn: FnInputActionAssetDisable =
+            core::mem::transmute((ga_base + RVA_INPUT_ACTION_ASSET_DISABLE) as *const c_void);
+        disable_fn(asset, core::ptr::null());
     }
-    let disable_fn: FnInputActionAssetDisable =
-        core::mem::transmute((ga_base + RVA_INPUT_ACTION_ASSET_DISABLE) as *const c_void);
-    disable_fn(asset, core::ptr::null());
 }
 
 unsafe fn restore_free_cam_actions_if_needed(ga_base: usize, ui_mgr: *mut c_void) {
-    // Free-cam restore: when no Character is bound, RefreshEnableActions leaves CameraController
-    // actions disabled. Re-enable CameraController actions unless cursor is forced free (F8/F9)
-    // or keyboard actions are blocked (T-chat / overlay text input).
-    if is_cursor_forced() || INPUT_ACTIONS_BLOCKED.load(Ordering::Acquire) {
-        return;
-    }
-    if !is_unity_object_alive(ui_mgr) {
-        return;
-    }
-    let player = read_ptr(ui_mgr, offsets::proto::ui_manager::instance::PLAYER);
-    if !is_unity_object_alive(player) {
-        return;
-    }
-    let character = read_ptr(
-        player,
-        offsets::proto::player_manager::instance::CHARACTER_BACKING,
-    );
-    let cam_ctrl = read_ptr(
-        player,
-        offsets::proto::player_manager::instance::CAMERA_CONTROLLER_BACKING,
-    );
-    if !is_unity_object_alive(character) && is_unity_object_alive(cam_ctrl) {
-        let rva = rvas::proto::camera_controller::ENABLE_ACTIONS.rva;
-        let enable_cam: FnCameraControllerEnableActions =
-            core::mem::transmute((ga_base + rva) as *const c_void);
-        enable_cam(cam_ctrl, 1, core::ptr::null());
+    unsafe {
+        // Free-cam restore: when no Character is bound, RefreshEnableActions leaves CameraController
+        // actions disabled. Re-enable CameraController actions unless cursor is forced free (F8/F9)
+        // or keyboard actions are blocked (T-chat / overlay text input).
+        if is_cursor_forced() || INPUT_ACTIONS_BLOCKED.load(Ordering::Acquire) {
+            return;
+        }
+        if !is_unity_object_alive(ui_mgr) {
+            return;
+        }
+        let player = read_ptr(ui_mgr, offsets::proto::ui_manager::instance::PLAYER);
+        if !is_unity_object_alive(player) {
+            return;
+        }
+        let character = read_ptr(
+            player,
+            offsets::proto::player_manager::instance::CHARACTER_BACKING,
+        );
+        let cam_ctrl = read_ptr(
+            player,
+            offsets::proto::player_manager::instance::CAMERA_CONTROLLER_BACKING,
+        );
+        if !is_unity_object_alive(character) && is_unity_object_alive(cam_ctrl) {
+            let rva = rvas::proto::camera_controller::ENABLE_ACTIONS.rva;
+            let enable_cam: FnCameraControllerEnableActions =
+                core::mem::transmute((ga_base + rva) as *const c_void);
+            enable_cam(cam_ctrl, 1, core::ptr::null());
+        }
     }
 }
 
 unsafe fn restore_input_actions(ga_base: usize, ui_mgr: *mut c_void) {
-    if !is_unity_object_alive(ui_mgr) {
-        return;
+    unsafe {
+        if !is_unity_object_alive(ui_mgr) {
+            return;
+        }
+        let orig = ORIG_REFRESH_ENABLE_ACTIONS.load(Ordering::Acquire);
+        if orig != 0 {
+            let f: FnRefreshEnableActions = core::mem::transmute(orig);
+            f(ui_mgr, core::ptr::null());
+        } else {
+            let rva = rvas::proto::ui_manager::REFRESH_ENABLE_ACTIONS.rva;
+            let f: FnRefreshEnableActions = core::mem::transmute((ga_base + rva) as *const c_void);
+            f(ui_mgr, core::ptr::null());
+        }
+        restore_free_cam_actions_if_needed(ga_base, ui_mgr);
     }
-    let orig = ORIG_REFRESH_ENABLE_ACTIONS.load(Ordering::Acquire);
-    if orig != 0 {
-        let f: FnRefreshEnableActions = core::mem::transmute(orig);
-        f(ui_mgr, core::ptr::null());
-    } else {
-        let rva = rvas::proto::ui_manager::REFRESH_ENABLE_ACTIONS.rva;
-        let f: FnRefreshEnableActions = core::mem::transmute((ga_base + rva) as *const c_void);
-        f(ui_mgr, core::ptr::null());
-    }
-    restore_free_cam_actions_if_needed(ga_base, ui_mgr);
 }
 
 unsafe extern "C" fn detour_show_cursor(
@@ -213,14 +225,16 @@ unsafe extern "C" fn detour_show_cursor(
     restore_pos: u8,
     mi: *const MethodInfo,
 ) {
-    if !this.is_null() {
-        UI_MANAGER_PTR.store(this as usize, Ordering::Release);
-    }
-    let effective_show = if is_cursor_forced() { 1u8 } else { show };
-    let orig = ORIG_SHOW_CURSOR.load(Ordering::Acquire);
-    if orig != 0 {
-        let f: FnShowCursor = core::mem::transmute(orig);
-        f(this, effective_show, restore_pos, mi);
+    unsafe {
+        if !this.is_null() {
+            UI_MANAGER_PTR.store(this as usize, Ordering::Release);
+        }
+        let effective_show = if is_cursor_forced() { 1u8 } else { show };
+        let orig = ORIG_SHOW_CURSOR.load(Ordering::Acquire);
+        if orig != 0 {
+            let f: FnShowCursor = core::mem::transmute(orig);
+            f(this, effective_show, restore_pos, mi);
+        }
     }
 }
 
@@ -228,20 +242,22 @@ unsafe extern "C-unwind" fn detour_refresh_enable_actions(
     this: *mut c_void,
     mi: *const MethodInfo,
 ) {
-    if !this.is_null() {
-        UI_MANAGER_PTR.store(this as usize, Ordering::Release);
-    }
-    if INPUT_ACTIONS_BLOCKED.load(Ordering::Acquire) {
-        let ga_base = host_api::get_game_assembly_base();
-        if ga_base != 0 && !this.is_null() {
-            disable_input_action_asset(ga_base, this);
+    unsafe {
+        if !this.is_null() {
+            UI_MANAGER_PTR.store(this as usize, Ordering::Release);
         }
-        return;
-    }
-    let orig = ORIG_REFRESH_ENABLE_ACTIONS.load(Ordering::Acquire);
-    if orig != 0 {
-        let f: FnRefreshEnableActions = core::mem::transmute(orig);
-        f(this, mi);
+        if INPUT_ACTIONS_BLOCKED.load(Ordering::Acquire) {
+            let ga_base = host_api::get_game_assembly_base();
+            if ga_base != 0 && !this.is_null() {
+                disable_input_action_asset(ga_base, this);
+            }
+            return;
+        }
+        let orig = ORIG_REFRESH_ENABLE_ACTIONS.load(Ordering::Acquire);
+        if orig != 0 {
+            let f: FnRefreshEnableActions = core::mem::transmute(orig);
+            f(this, mi);
+        }
     }
 }
 
@@ -606,11 +622,13 @@ fn apply_cursor_state_on_main_thread(forced: bool) {
 
 #[inline]
 unsafe fn is_action_map_enabled(action_map: *mut c_void) -> bool {
-    !action_map.is_null()
-        && *(action_map
-            .cast::<u8>()
-            .add(OFF_INPUT_ACTION_MAP_ENABLED_COUNT) as *const i32)
-            > 0
+    unsafe {
+        !action_map.is_null()
+            && *(action_map
+                .cast::<u8>()
+                .add(OFF_INPUT_ACTION_MAP_ENABLED_COUNT) as *const i32)
+                > 0
+    }
 }
 
 /// Read live `UnityEngine.Cursor::get_visible()` and `Proto.PlayerActions` `InputActionMap`

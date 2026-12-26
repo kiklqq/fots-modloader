@@ -21,19 +21,22 @@ impl HookGuard {
     /// # Safety
     /// `target` and `detour` must be valid function pointers with compatible ABIs.
     pub unsafe fn create_raw(target: *mut c_void, detour: *mut c_void) -> Result<Self, String> {
-        if target.is_null() {
-            return Err("hook target pointer is null".to_string());
+        unsafe {
+            if target.is_null() {
+                return Err("hook target pointer is null".to_string());
+            }
+            if detour.is_null() {
+                return Err("hook detour pointer is null".to_string());
+            }
+            let original = MinHook::create_hook(target, detour).map_err(|status| {
+                format!("MH_CreateHook(0x{:X}) failed: {status}", target as usize)
+            })?;
+            Ok(Self {
+                target,
+                original,
+                enabled: false,
+            })
         }
-        if detour.is_null() {
-            return Err("hook detour pointer is null".to_string());
-        }
-        let original = MinHook::create_hook(target, detour)
-            .map_err(|status| format!("MH_CreateHook(0x{:X}) failed: {status}", target as usize))?;
-        Ok(Self {
-            target,
-            original,
-            enabled: false,
-        })
     }
 
     /// Create a disabled hook for a generated `MethodRva`, refusing ICF-shared stubs.
@@ -45,7 +48,7 @@ impl HookGuard {
         method: MethodRva,
         detour: *mut c_void,
     ) -> Result<Self, String> {
-        Self::create_rva_at_base(api.module_base, method, detour)
+        unsafe { Self::create_rva_at_base(api.module_base, method, detour) }
     }
 
     /// Create a disabled hook for a generated `MethodRva` relative to `module_base`,
@@ -58,17 +61,19 @@ impl HookGuard {
         method: MethodRva,
         detour: *mut c_void,
     ) -> Result<Self, String> {
-        if method.icf_shared {
-            return Err(format!(
-                "refusing to hook ICF-shared stub at RVA 0x{:X} (icf_shared == true)",
-                method.rva
-            ));
+        unsafe {
+            if method.icf_shared {
+                return Err(format!(
+                    "refusing to hook ICF-shared stub at RVA 0x{:X} (icf_shared == true)",
+                    method.rva
+                ));
+            }
+            if method.rva == 0 {
+                return Err("refusing to hook zero RVA".to_string());
+            }
+            let target = (module_base + method.rva) as *mut c_void;
+            Self::create_raw(target, detour)
         }
-        if method.rva == 0 {
-            return Err("refusing to hook zero RVA".to_string());
-        }
-        let target = (module_base + method.rva) as *mut c_void;
-        Self::create_raw(target, detour)
     }
 
     /// Enable the hook.
@@ -123,11 +128,13 @@ impl HookGuard {
     /// `F` must be a function pointer type matching the hooked target's ABI.
     #[inline]
     pub unsafe fn original_fn<F: Copy>(&self) -> F {
-        debug_assert_eq!(
-            core::mem::size_of::<F>(),
-            core::mem::size_of::<*mut c_void>()
-        );
-        core::mem::transmute_copy(&self.original)
+        unsafe {
+            debug_assert_eq!(
+                core::mem::size_of::<F>(),
+                core::mem::size_of::<*mut c_void>()
+            );
+            core::mem::transmute_copy(&self.original)
+        }
     }
 
     /// Keep the hook installed for the remainder of the process lifetime without dropping it.

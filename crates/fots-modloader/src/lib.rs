@@ -19,18 +19,18 @@ use fots_modloader_sdk::log;
 use fots_modloader_sdk::safety::guard_ffi;
 use fots_modloader_sdk::unity::GameManager;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use windows_sys::Win32::Foundation::{BOOL, HANDLE, HMODULE, TRUE};
 use windows_sys::Win32::System::LibraryLoader::{
-    DisableThreadLibraryCalls, GetModuleFileNameW, GetModuleHandleExW, GetModuleHandleW,
-    GetProcAddress, GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
-    GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+    DisableThreadLibraryCalls, GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+    GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, GetModuleFileNameW, GetModuleHandleExW,
+    GetModuleHandleW, GetProcAddress,
 };
 use windows_sys::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{
-    CreateEventW, SetEvent, WaitForSingleObject, INFINITE,
+    CreateEventW, INFINITE, SetEvent, WaitForSingleObject,
 };
 
 const LDR_DLL_NOTIFICATION_REASON_LOADED: u32 = 1;
@@ -155,40 +155,44 @@ fn loader_dir() -> PathBuf {
 }
 
 unsafe fn unicode_eq_ignore_ascii_case(us: *const UnicodeString, target_lower: &[u8]) -> bool {
-    if us.is_null() {
-        return false;
+    unsafe {
+        if us.is_null() {
+            return false;
+        }
+        let buf = (*us).buffer;
+        let len = ((*us).length as usize) / 2;
+        if buf.is_null() || len != target_lower.len() {
+            return false;
+        }
+        let slice = core::slice::from_raw_parts(buf, len);
+        slice
+            .iter()
+            .zip(target_lower.iter())
+            .all(|(&ch, &exp)| ch <= 0x7F && (ch as u8).to_ascii_lowercase() == exp)
     }
-    let buf = (*us).buffer;
-    let len = ((*us).length as usize) / 2;
-    if buf.is_null() || len != target_lower.len() {
-        return false;
-    }
-    let slice = core::slice::from_raw_parts(buf, len);
-    slice
-        .iter()
-        .zip(target_lower.iter())
-        .all(|(&ch, &exp)| ch <= 0x7F && (ch as u8).to_ascii_lowercase() == exp)
 }
 
 /// Encode a `UnicodeString` into a fixed stack UTF-8 NUL-terminated buffer without allocating.
 unsafe fn encode_unicode_to_stack_utf8(us: *const UnicodeString, dst: &mut [u8; 260]) {
-    let mut out_idx = 0usize;
-    if !us.is_null() && !(*us).buffer.is_null() {
-        let len = ((*us).length as usize) / 2;
-        let slice = core::slice::from_raw_parts((*us).buffer, len);
-        let max_write = dst.len() - 1;
-        for &u in slice {
-            let mut tmp = [0u8; 4];
-            let ch = char::from_u32(u as u32).unwrap_or('?');
-            let encoded = ch.encode_utf8(&mut tmp).as_bytes();
-            if out_idx + encoded.len() > max_write {
-                break;
+    unsafe {
+        let mut out_idx = 0usize;
+        if !us.is_null() && !(*us).buffer.is_null() {
+            let len = ((*us).length as usize) / 2;
+            let slice = core::slice::from_raw_parts((*us).buffer, len);
+            let max_write = dst.len() - 1;
+            for &u in slice {
+                let mut tmp = [0u8; 4];
+                let ch = char::from_u32(u as u32).unwrap_or('?');
+                let encoded = ch.encode_utf8(&mut tmp).as_bytes();
+                if out_idx + encoded.len() > max_write {
+                    break;
+                }
+                dst[out_idx..out_idx + encoded.len()].copy_from_slice(encoded);
+                out_idx += encoded.len();
             }
-            dst[out_idx..out_idx + encoded.len()].copy_from_slice(encoded);
-            out_idx += encoded.len();
         }
+        dst[out_idx] = 0;
     }
-    dst[out_idx] = 0;
 }
 
 unsafe extern "system" fn loader_ldr_cb(
@@ -196,45 +200,48 @@ unsafe extern "system" fn loader_ldr_cb(
     data: *const LdrDllLoadedNotificationData,
     _context: *mut c_void,
 ) {
-    if reason != LDR_DLL_NOTIFICATION_REASON_LOADED || data.is_null() {
-        return;
-    }
-    let base = (*data).dll_base;
-    if base.is_null() {
-        return;
-    }
+    unsafe {
+        if reason != LDR_DLL_NOTIFICATION_REASON_LOADED || data.is_null() {
+            return;
+        }
+        let base = (*data).dll_base;
+        if base.is_null() {
+            return;
+        }
 
-    let name_us = (*data).base_dll_name;
-    let mut name_buf = [0u8; 260];
-    encode_unicode_to_stack_utf8(name_us, &mut name_buf);
+        let name_us = (*data).base_dll_name;
+        let mut name_buf = [0u8; 260];
+        encode_unicode_to_stack_utf8(name_us, &mut name_buf);
 
-    // Wait-free synchronous notification under Loader Lock (pure IAT/atomic callbacks only).
-    host_api::broadcast_dll_loaded_sync(name_buf.as_ptr() as *const c_char, base as usize);
+        // Wait-free synchronous notification under Loader Lock (pure IAT/atomic callbacks only).
+        host_api::broadcast_dll_loaded_sync(name_buf.as_ptr() as *const c_char, base as usize);
 
-    let mut wake = false;
-    if unicode_eq_ignore_ascii_case(name_us, b"unityplayer.dll") {
-        host_api::set_unity_player_base(base as usize);
-        PENDING_UNITY_BASE.store(base as usize, Ordering::Release);
-        wake = true;
-    } else if unicode_eq_ignore_ascii_case(name_us, b"gameassembly.dll") {
-        host_api::set_game_assembly_base(base as usize);
-        PENDING_GA_BASE.store(base as usize, Ordering::Release);
-        wake = true;
-    }
+        let mut wake = false;
+        if unicode_eq_ignore_ascii_case(name_us, b"unityplayer.dll") {
+            host_api::set_unity_player_base(base as usize);
+            PENDING_UNITY_BASE.store(base as usize, Ordering::Release);
+            wake = true;
+        } else if unicode_eq_ignore_ascii_case(name_us, b"gameassembly.dll") {
+            host_api::set_game_assembly_base(base as usize);
+            PENDING_GA_BASE.store(base as usize, Ordering::Release);
+            wake = true;
+        }
 
-    if wake {
-        let ev = LDR_EVENT.load(Ordering::Acquire) as HANDLE;
-        if !ev.is_null() {
-            SetEvent(ev);
+        if wake {
+            let ev = LDR_EVENT.load(Ordering::Acquire) as HANDLE;
+            if !ev.is_null() {
+                SetEvent(ev);
+            }
         }
     }
 }
 
 unsafe fn register_ldr_listener() {
-    let ev = CreateEventW(core::ptr::null(), 0, 0, core::ptr::null());
-    if !ev.is_null() {
-        LDR_EVENT.store(ev as usize, Ordering::Release);
-        let _ = std::thread::Builder::new()
+    unsafe {
+        let ev = CreateEventW(core::ptr::null(), 0, 0, core::ptr::null());
+        if !ev.is_null() {
+            LDR_EVENT.store(ev as usize, Ordering::Release);
+            let _ = std::thread::Builder::new()
             .name("fots-loader-ldr".to_string())
             .spawn(move || {
                 let mut unity_done = false;
@@ -273,21 +280,22 @@ unsafe fn register_ldr_listener() {
                     }
                 }
             });
-    }
+        }
 
-    let ntdll_w = wide_nul("ntdll.dll");
-    let ntdll = GetModuleHandleW(ntdll_w.as_ptr());
-    if ntdll.is_null() {
-        return;
-    }
-    let Some(proc) = GetProcAddress(ntdll, c"LdrRegisterDllNotification".as_ptr().cast::<u8>())
-    else {
-        return;
-    };
-    let ldr_register: FnLdrRegisterDllNotification = core::mem::transmute(proc);
-    let mut cookie: *mut c_void = core::ptr::null_mut();
-    if ldr_register(0, loader_ldr_cb, core::ptr::null_mut(), &mut cookie) >= 0 {
-        LDR_COOKIE.store(cookie as usize, Ordering::Release);
+        let ntdll_w = wide_nul("ntdll.dll");
+        let ntdll = GetModuleHandleW(ntdll_w.as_ptr());
+        if ntdll.is_null() {
+            return;
+        }
+        let Some(proc) = GetProcAddress(ntdll, c"LdrRegisterDllNotification".as_ptr().cast::<u8>())
+        else {
+            return;
+        };
+        let ldr_register: FnLdrRegisterDllNotification = core::mem::transmute(proc);
+        let mut cookie: *mut c_void = core::ptr::null_mut();
+        if ldr_register(0, loader_ldr_cb, core::ptr::null_mut(), &mut cookie) >= 0 {
+            LDR_COOKIE.store(cookie as usize, Ordering::Release);
+        }
     }
 }
 
@@ -440,109 +448,113 @@ fn on_il2cpp_shutdown() {
 ///
 /// # Safety
 /// Must be called from the target game process outside the Windows loader lock.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "system" fn Portable_Install() -> BOOL {
-    guard_ffi("Portable_Install", 0, || {
-        if LOADER_INSTALLED
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_err()
-        {
-            return TRUE;
-        }
+    unsafe {
+        guard_ffi("Portable_Install", 0, || {
+            if LOADER_INSTALLED
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .is_err()
+            {
+                return TRUE;
+            }
 
-        let exe = exe_dir();
-        let loader = loader_dir();
-        let loader_mods = loader.join("Mods");
-        let exe_mods = exe.join("Mods");
+            let exe = exe_dir();
+            let loader = loader_dir();
+            let loader_mods = loader.join("Mods");
+            let exe_mods = exe.join("Mods");
 
-        let sdk_cfg = fots_modloader_sdk::logging::load_or_create_sdk_config(&loader_mods);
-        log_store::init(&loader_mods, sdk_cfg.clone());
-        let mut log_cfg = fots_modloader_sdk::logging::LogConfig::from_sdk_config(
-            &loader_mods,
-            &sdk_cfg,
-            Some(log_store::external_log_sink),
-        );
-        // Claim the process-wide multi-instance slot early so concurrent game instances write to
-        // separate SDK log files (`latest.log`, `latest-2.log`, ...) without interleaved JSON lines.
-        log_cfg.file_path = fots_modloader_sdk::mod_dir::sdk_log_file_in_mods(&loader_mods);
-        let primary_log = log_cfg.file_path.clone();
-        let log_ready = match fots_modloader_sdk::logging::init_tracing(log_cfg) {
-            Ok(_) => true,
-            Err(_) => log::init_log(&primary_log).is_ok(),
-        };
+            let sdk_cfg = fots_modloader_sdk::logging::load_or_create_sdk_config(&loader_mods);
+            log_store::init(&loader_mods, sdk_cfg.clone());
+            let mut log_cfg = fots_modloader_sdk::logging::LogConfig::from_sdk_config(
+                &loader_mods,
+                &sdk_cfg,
+                Some(log_store::external_log_sink),
+            );
+            // Claim the process-wide multi-instance slot early so concurrent game instances write to
+            // separate SDK log files (`latest.log`, `latest-2.log`, ...) without interleaved JSON lines.
+            log_cfg.file_path = fots_modloader_sdk::mod_dir::sdk_log_file_in_mods(&loader_mods);
+            let primary_log = log_cfg.file_path.clone();
+            let log_ready = match fots_modloader_sdk::logging::init_tracing(log_cfg) {
+                Ok(_) => true,
+                Err(_) => log::init_log(&primary_log).is_ok(),
+            };
 
-        log::log_info(
-            "loader",
-            format!(
-                "fots-loader starting (exe_dir={}, loader_dir={}, log_format={}, dedup={})",
-                exe.display(),
-                loader.display(),
-                sdk_cfg.format.as_str(),
-                sdk_cfg.dedup
-            ),
-        );
+            log::log_info(
+                "loader",
+                format!(
+                    "fots-loader starting (exe_dir={}, loader_dir={}, log_format={}, dedup={})",
+                    exe.display(),
+                    loader.display(),
+                    sdk_cfg.format.as_str(),
+                    sdk_cfg.dedup
+                ),
+            );
 
-        let host_ptr = host_api::init_host_api(&exe, &loader_mods);
+            let host_ptr = host_api::init_host_api(&exe, &loader_mods);
 
-        let loaded_count = plugins::discover_and_load(&loader_mods, &exe_mods);
-        log::log_info("loader", format!("loaded {loaded_count} plugin(s)"));
+            let loaded_count = plugins::discover_and_load(&loader_mods, &exe_mods);
+            log::log_info("loader", format!("loaded {loaded_count} plugin(s)"));
 
-        // Phase 0: early init before UnityMain runs.
-        plugins::run_early_init(host_ptr);
+            // Phase 0: early init before UnityMain runs.
+            plugins::run_early_init(host_ptr);
 
-        // Register deadlock-free LDR notification + out-of-loader-lock worker thread.
-        register_ldr_listener();
+            // Register deadlock-free LDR notification + out-of-loader-lock worker thread.
+            register_ldr_listener();
 
-        // Handle already-loaded modules when injected after startup.
-        let up_w = wide_nul("UnityPlayer.dll");
-        let up = GetModuleHandleW(up_w.as_ptr());
-        if !up.is_null() {
-            host_api::set_unity_player_base(up as usize);
-            PENDING_UNITY_BASE.store(up as usize, Ordering::Release);
-            host_api::broadcast_unity_player_loaded(up as usize);
-        }
-        let ga_w = wide_nul("GameAssembly.dll");
-        let ga = GetModuleHandleW(ga_w.as_ptr());
-        if !ga.is_null() {
-            host_api::set_game_assembly_base(ga as usize);
-            PENDING_GA_BASE.store(ga as usize, Ordering::Release);
-        }
+            // Handle already-loaded modules when injected after startup.
+            let up_w = wide_nul("UnityPlayer.dll");
+            let up = GetModuleHandleW(up_w.as_ptr());
+            if !up.is_null() {
+                host_api::set_unity_player_base(up as usize);
+                PENDING_UNITY_BASE.store(up as usize, Ordering::Release);
+                host_api::broadcast_unity_player_loaded(up as usize);
+            }
+            let ga_w = wide_nul("GameAssembly.dll");
+            let ga = GetModuleHandleW(ga_w.as_ptr());
+            if !ga.is_null() {
+                host_api::set_game_assembly_base(ga as usize);
+                PENDING_GA_BASE.store(ga as usize, Ordering::Release);
+            }
 
-        // Preserve already-opened Phase 0 log file handle by passing an empty path when log_ready
-        // so `fots_modloader_sdk::bootstrap` does not reopen and truncate `fots-loader.log`.
-        let bootstrap_log_path = if log_ready {
-            PathBuf::new()
-        } else {
-            primary_log
-        };
+            // Preserve already-opened Phase 0 log file handle by passing an empty path when log_ready
+            // so `fots_modloader_sdk::bootstrap` does not reopen and truncate `fots-loader.log`.
+            let bootstrap_log_path = if log_ready {
+                PathBuf::new()
+            } else {
+                primary_log
+            };
 
-        let cfg = BootstrapConfig {
-            log_path: bootstrap_log_path,
-            callbacks: LifecycleCallbacks {
-                on_sha256_verified: Some(on_sha256_verified),
-                on_il2cpp_init: Some(on_il2cpp_init),
-                on_active_scene_changed: Some(on_active_scene_changed),
-                on_scene_loaded: Some(on_scene_loaded),
-                on_scene_unloaded: Some(on_scene_unloaded),
-                on_update: Some(on_update),
-                on_application_quit: Some(on_application_quit),
-                on_il2cpp_shutdown: Some(on_il2cpp_shutdown),
-            },
-        };
-        bootstrap::start(cfg);
-        TRUE
-    })
+            let cfg = BootstrapConfig {
+                log_path: bootstrap_log_path,
+                callbacks: LifecycleCallbacks {
+                    on_sha256_verified: Some(on_sha256_verified),
+                    on_il2cpp_init: Some(on_il2cpp_init),
+                    on_active_scene_changed: Some(on_active_scene_changed),
+                    on_scene_loaded: Some(on_scene_loaded),
+                    on_scene_unloaded: Some(on_scene_unloaded),
+                    on_update: Some(on_update),
+                    on_application_quit: Some(on_application_quit),
+                    on_il2cpp_shutdown: Some(on_il2cpp_shutdown),
+                },
+            };
+            bootstrap::start(cfg);
+            TRUE
+        })
+    }
 }
 
 /// Standard Windows DLL entry point.
 ///
 /// # Safety
 /// Invoked by the Windows OS loader with a valid module handle and attach/detach reason.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "system" fn DllMain(hinst: HMODULE, reason: u32, _reserved: *mut c_void) -> BOOL {
     if reason == DLL_PROCESS_ATTACH {
         LOADER_HMODULE.store(hinst as usize, Ordering::Release);
-        DisableThreadLibraryCalls(hinst);
+        unsafe {
+            DisableThreadLibraryCalls(hinst);
+        }
     }
     TRUE
 }

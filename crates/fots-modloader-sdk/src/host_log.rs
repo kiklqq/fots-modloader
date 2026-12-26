@@ -118,13 +118,15 @@ mod tests {
     static CAPTURED: OnceLock<Mutex<Vec<(u32, String, String)>>> = OnceLock::new();
 
     unsafe extern "C" fn capture_log(level: u32, tag: *const c_char, msg: *const c_char) {
-        let t = CStr::from_ptr(tag).to_string_lossy().into_owned();
-        let m = CStr::from_ptr(msg).to_string_lossy().into_owned();
-        CAPTURED
-            .get_or_init(|| Mutex::new(Vec::new()))
-            .lock()
-            .unwrap()
-            .push((level, t, m));
+        unsafe {
+            let t = CStr::from_ptr(tag).to_string_lossy().into_owned();
+            let m = CStr::from_ptr(msg).to_string_lossy().into_owned();
+            CAPTURED
+                .get_or_init(|| Mutex::new(Vec::new()))
+                .lock()
+                .unwrap()
+                .push((level, t, m));
+        }
     }
 
     #[test]

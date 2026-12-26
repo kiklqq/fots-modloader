@@ -2,23 +2,24 @@ use super::{find_text_rect_in_shapes, primary_click_events};
 use crate::cursor::{self, INPUT_GATE_TEST_LOCK};
 use crate::host_api;
 use crate::overlay::chat::{
-    chat_hud, chat_line_alpha, classify_chat_line, close_quick_chat_input, draw_chat_hud,
+    CHAT_INPUT_OPEN, CHAT_JUST_OPENED, CHAT_SINK_FN, ChatHudState, ChatLineStyle,
+    DEFAULT_CHAT_FONT_SIZE, FLAG_MP_CONNECTED, SWALLOW_NEXT_T_CHAR, VK_T, chat_hud,
+    chat_line_alpha, classify_chat_line, close_quick_chat_input, draw_chat_hud,
     draw_chat_hud_with_state, format_chat_action, handle_quick_chat_key_msg, parse_chat_action,
-    register_chat_sink, ChatHudState, ChatLineStyle, CHAT_INPUT_OPEN, CHAT_JUST_OPENED,
-    CHAT_SINK_FN, DEFAULT_CHAT_FONT_SIZE, FLAG_MP_CONNECTED, SWALLOW_NEXT_T_CHAR, VK_T,
+    register_chat_sink,
 };
-use crate::overlay::tabs::{draw_overlay_frame, LoaderUiState, ModLoaderSubtab};
+use crate::overlay::tabs::{LoaderUiState, ModLoaderSubtab, draw_overlay_frame};
 use crate::overlay::theme::{
-    apply_overlay_theme, apply_theme, build_overlay_font_definitions, draw_flat_tab, OverlayTheme,
-    MONOSPACE_FALLBACK_FONT_NAME, MONOSPACE_FONT_CANDIDATES, PROPORTIONAL_FALLBACK_FONT_NAME,
-    PROPORTIONAL_FONT_CANDIDATES,
+    MONOSPACE_FALLBACK_FONT_NAME, MONOSPACE_FONT_CANDIDATES, OverlayTheme,
+    PROPORTIONAL_FALLBACK_FONT_NAME, PROPORTIONAL_FONT_CANDIDATES, apply_overlay_theme,
+    apply_theme, build_overlay_font_definitions, draw_flat_tab,
 };
-use crate::overlay::wndproc::{input_queue, should_swallow_raw_input_type, Utf16CharDecoder};
+use crate::overlay::wndproc::{Utf16CharDecoder, input_queue, should_swallow_raw_input_type};
 use crate::overlay::{
-    should_block_game_keyboard_input, sync_input_actions_blocked, UiTabEntry, OVERLAY_VISIBLE,
-    OVERLAY_WANTS_KEYBOARD,
+    OVERLAY_VISIBLE, OVERLAY_WANTS_KEYBOARD, UiTabEntry, should_block_game_keyboard_input,
+    sync_input_actions_blocked,
 };
-use core::ffi::{c_char, c_void, CStr};
+use core::ffi::{CStr, c_char, c_void};
 use egui::{Color32, Event, Key, Modifiers, Pos2, RawInput, Rect, Shadow, Stroke, Vec2, Visuals};
 use fots_modloader_abi::UiApi;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -36,8 +37,10 @@ fn headless_egui_pinned_fps_hud_when_overlay_hidden_is_non_interactive() {
         _api: *const UiApi,
         user_data: *mut c_void,
     ) {
-        let called = &*(user_data as *const AtomicU32);
-        called.fetch_add(1, Ordering::Relaxed);
+        unsafe {
+            let called = &*(user_data as *const AtomicU32);
+            called.fetch_add(1, Ordering::Relaxed);
+        }
     }
 
     let ctx = egui::Context::default();
@@ -228,12 +231,14 @@ fn quick_chat_t_key_open_swallows_t_char_sends_on_enter_and_cancels_on_esc() {
         .unwrap_or_else(|e| e.into_inner());
     static SENT_MESSAGES: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
     unsafe extern "C" fn capture_send(text: *const c_char, _ud: *mut c_void) {
-        let s = CStr::from_ptr(text).to_string_lossy().into_owned();
-        SENT_MESSAGES
-            .get_or_init(|| Mutex::new(Vec::new()))
-            .lock()
-            .unwrap()
-            .push(s);
+        unsafe {
+            let s = CStr::from_ptr(text).to_string_lossy().into_owned();
+            SENT_MESSAGES
+                .get_or_init(|| Mutex::new(Vec::new()))
+                .lock()
+                .unwrap()
+                .push(s);
+        }
     }
 
     // Reset global quick-chat state for deterministic test execution.
@@ -676,12 +681,14 @@ fn cyrillic_quick_chat_russian_layout_t_swallow_first_frame_capture_and_utf16_su
         .unwrap_or_else(|e| e.into_inner());
     static CYRILLIC_SENT: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
     unsafe extern "C" fn capture_utf8_send(text: *const c_char, _ud: *mut c_void) {
-        let s = CStr::from_ptr(text).to_string_lossy().into_owned();
-        CYRILLIC_SENT
-            .get_or_init(|| Mutex::new(Vec::new()))
-            .lock()
-            .unwrap()
-            .push(s);
+        unsafe {
+            let s = CStr::from_ptr(text).to_string_lossy().into_owned();
+            CYRILLIC_SENT
+                .get_or_init(|| Mutex::new(Vec::new()))
+                .lock()
+                .unwrap()
+                .push(s);
+        }
     }
 
     // 1. Unit-test UTF-16 decoder: ASCII, full Cyrillic, control filtering, and surrogate pairs.
@@ -804,18 +811,26 @@ fn overlay_fonts_provide_cyrillic_glyphs_in_proportional_and_monospace_with_grac
         &[r"Z:\nonexistent_font_prop.ttf"],
         &[r"Z:\nonexistent_font_mono.ttf"],
     );
-    assert!(missing_defs
-        .families
-        .contains_key(&egui::FontFamily::Proportional));
-    assert!(missing_defs
-        .families
-        .contains_key(&egui::FontFamily::Monospace));
-    assert!(!missing_defs
-        .font_data
-        .contains_key(PROPORTIONAL_FALLBACK_FONT_NAME));
-    assert!(!missing_defs
-        .font_data
-        .contains_key(MONOSPACE_FALLBACK_FONT_NAME));
+    assert!(
+        missing_defs
+            .families
+            .contains_key(&egui::FontFamily::Proportional)
+    );
+    assert!(
+        missing_defs
+            .families
+            .contains_key(&egui::FontFamily::Monospace)
+    );
+    assert!(
+        !missing_defs
+            .font_data
+            .contains_key(PROPORTIONAL_FALLBACK_FONT_NAME)
+    );
+    assert!(
+        !missing_defs
+            .font_data
+            .contains_key(MONOSPACE_FALLBACK_FONT_NAME)
+    );
 
     // Standard Windows system fonts must register Cyrillic fallbacks into both families.
     let win_defs =
@@ -832,12 +847,16 @@ fn overlay_fonts_provide_cyrillic_glyphs_in_proportional_and_monospace_with_grac
             .contains_key(MONOSPACE_FALLBACK_FONT_NAME),
         "Windows monospace Cyrillic fallback font must be loaded"
     );
-    assert!(win_defs.families[&egui::FontFamily::Proportional]
-        .iter()
-        .any(|f| f == PROPORTIONAL_FALLBACK_FONT_NAME));
-    assert!(win_defs.families[&egui::FontFamily::Monospace]
-        .iter()
-        .any(|f| f == MONOSPACE_FALLBACK_FONT_NAME));
+    assert!(
+        win_defs.families[&egui::FontFamily::Proportional]
+            .iter()
+            .any(|f| f == PROPORTIONAL_FALLBACK_FONT_NAME)
+    );
+    assert!(
+        win_defs.families[&egui::FontFamily::Monospace]
+            .iter()
+            .any(|f| f == MONOSPACE_FALLBACK_FONT_NAME)
+    );
 
     let ctx = egui::Context::default();
     apply_overlay_theme(&ctx);

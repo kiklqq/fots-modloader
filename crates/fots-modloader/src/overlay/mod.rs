@@ -22,24 +22,24 @@ mod tests;
 
 pub use chat::{push_chat_line, register_chat_sink};
 pub use tabs::ModLoaderSubtab;
-pub use theme::{apply_theme, OverlayTheme};
+pub use theme::{OverlayTheme, apply_theme};
 pub use ui_api::UI_API;
 
 pub(crate) use theme::apply_overlay_theme;
 
 use chat::{chat_hud, clear_chat_sink, draw_chat_hud};
 use dx11_state::{
-    create_backbuffer_rtv, probe_swapchain_vtable, GpuFrameTimer, NativeTextureCache,
-    SavedD3D11State,
+    GpuFrameTimer, NativeTextureCache, SavedD3D11State, create_backbuffer_rtv,
+    probe_swapchain_vtable,
 };
-use tabs::{draw_overlay_frame, LoaderUiState};
+use tabs::{LoaderUiState, draw_overlay_frame};
 use ui_api::NativeTextureBridgeGuard;
 use wndproc::{current_win32_modifiers, input_queue, install_wndproc_hook, uninstall_wndproc_hook};
 
 use crate::host_api;
 use crate::plugins;
 use crate::qpc_now_sec;
-use core::ffi::{c_char, c_void, CStr};
+use core::ffi::{CStr, c_char, c_void};
 use core::mem::size_of;
 use egui::{Modifiers, Pos2, RawInput, Rect, Vec2};
 use fots_modloader_abi::UiTabDrawFn;
@@ -48,7 +48,6 @@ use fots_modloader_sdk::safety::guard_ffi;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
-use windows::core::{Interface, HRESULT};
 use windows::Win32::Foundation::{HWND, RECT, S_OK};
 use windows::Win32::Graphics::Direct3D11::{
     ID3D11ClassInstance, ID3D11Device, ID3D11DeviceContext, ID3D11RenderTargetView,
@@ -56,6 +55,7 @@ use windows::Win32::Graphics::Direct3D11::{
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT;
 use windows::Win32::Graphics::Dxgi::IDXGISwapChain;
 use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
+use windows::core::{HRESULT, Interface};
 
 type FnPresent =
     unsafe extern "system" fn(this: *mut c_void, sync_interval: u32, flags: u32) -> HRESULT;
@@ -184,23 +184,25 @@ pub unsafe fn register_ui_tab(
     draw_cb: UiTabDrawFn,
     user_data: *mut c_void,
 ) -> u32 {
-    if title.is_null() {
-        return 0;
+    unsafe {
+        if title.is_null() {
+            return 0;
+        }
+        let title_str = CStr::from_ptr(title).to_string_lossy().into_owned();
+        if title_str.is_empty() {
+            return 0;
+        }
+        let id = NEXT_TAB_ID.fetch_add(1, Ordering::Relaxed);
+        let mut tabs = ui_tabs().lock().unwrap_or_else(|e| e.into_inner());
+        tabs.push(UiTabEntry {
+            id,
+            title: title_str.clone(),
+            draw_cb,
+            user_data: user_data as usize,
+        });
+        log::log_info("overlay", format!("registered UI tab #{id}: '{title_str}'"));
+        id
     }
-    let title_str = CStr::from_ptr(title).to_string_lossy().into_owned();
-    if title_str.is_empty() {
-        return 0;
-    }
-    let id = NEXT_TAB_ID.fetch_add(1, Ordering::Relaxed);
-    let mut tabs = ui_tabs().lock().unwrap_or_else(|e| e.into_inner());
-    tabs.push(UiTabEntry {
-        id,
-        title: title_str.clone(),
-        draw_cb,
-        user_data: user_data as usize,
-    });
-    log::log_info("overlay", format!("registered UI tab #{id}: '{title_str}'"));
-    id
 }
 
 // --- Overlay Runtime Owned by the Render Thread ---
@@ -223,52 +225,56 @@ unsafe impl Send for OverlayRuntime {}
 
 impl OverlayRuntime {
     unsafe fn init_from_swapchain(swap_chain: &IDXGISwapChain) -> windows::core::Result<Self> {
-        let device: ID3D11Device = swap_chain.GetDevice()?;
-        let context = device.GetImmediateContext()?;
-        let desc = swap_chain.GetDesc()?;
-        let hwnd = desc.OutputWindow;
+        unsafe {
+            let device: ID3D11Device = swap_chain.GetDevice()?;
+            let context = device.GetImmediateContext()?;
+            let desc = swap_chain.GetDesc()?;
+            let hwnd = desc.OutputWindow;
 
-        let rtv = create_backbuffer_rtv(&device, swap_chain).ok();
-        let renderer = egui_directx11::Renderer::new(&device)?;
-        let gpu_timer = GpuFrameTimer::new(&device).ok();
-        let egui_ctx = egui::Context::default();
-        apply_overlay_theme(&egui_ctx);
+            let rtv = create_backbuffer_rtv(&device, swap_chain).ok();
+            let renderer = egui_directx11::Renderer::new(&device)?;
+            let gpu_timer = GpuFrameTimer::new(&device).ok();
+            let egui_ctx = egui::Context::default();
+            apply_overlay_theme(&egui_ctx);
 
-        install_wndproc_hook(hwnd);
+            install_wndproc_hook(hwnd);
 
-        log::log_info(
-            "overlay",
-            format!(
-                "DX11 egui overlay initialized (hwnd=0x{:X}, gpu_timer={})",
-                hwnd.0 as usize,
-                gpu_timer.is_some()
-            ),
-        );
+            log::log_info(
+                "overlay",
+                format!(
+                    "DX11 egui overlay initialized (hwnd=0x{:X}, gpu_timer={})",
+                    hwnd.0 as usize,
+                    gpu_timer.is_some()
+                ),
+            );
 
-        let now = qpc_now_sec();
-        Ok(Self {
-            device,
-            context,
-            rtv,
-            hwnd,
-            egui_ctx,
-            renderer,
-            native_textures: NativeTextureCache::default(),
-            ui_state: LoaderUiState::default(),
-            gpu_timer,
-            start_time_sec: now,
-            last_present_sec: now,
-        })
+            let now = qpc_now_sec();
+            Ok(Self {
+                device,
+                context,
+                rtv,
+                hwnd,
+                egui_ctx,
+                renderer,
+                native_textures: NativeTextureCache::default(),
+                ui_state: LoaderUiState::default(),
+                gpu_timer,
+                start_time_sec: now,
+                last_present_sec: now,
+            })
+        }
     }
 
     unsafe fn ensure_rtv(
         &mut self,
         swap_chain: &IDXGISwapChain,
     ) -> Option<&ID3D11RenderTargetView> {
-        if self.rtv.is_none() {
-            self.rtv = create_backbuffer_rtv(&self.device, swap_chain).ok();
+        unsafe {
+            if self.rtv.is_none() {
+                self.rtv = create_backbuffer_rtv(&self.device, swap_chain).ok();
+            }
+            self.rtv.as_ref()
         }
-        self.rtv.as_ref()
     }
 
     fn release_rtv(&mut self) {
@@ -281,178 +287,185 @@ impl OverlayRuntime {
     }
 
     unsafe fn render_frame(&mut self, swap_chain: &IDXGISwapChain) {
-        let now = qpc_now_sec();
-        let dt_ms = ((now - self.last_present_sec) * 1000.0).clamp(0.0, 1000.0) as f32;
-        self.last_present_sec = now;
-        if dt_ms > 0.0 {
-            PRESENT_FRAME_MS_BITS.store(dt_ms.to_bits(), Ordering::Relaxed);
-        }
-
-        if let Some(timer) = self.gpu_timer.as_mut() {
-            timer.on_present(&self.context);
-        }
-
-        let raw_gpu_ms = f32::from_bits(GPU_FRAME_MS_BITS.load(Ordering::Relaxed));
-        self.ui_state.hud.update(now, dt_ms, raw_gpu_ms);
-
-        if PENDING_CLEAR_NATIVE_TEXTURES.swap(false, Ordering::AcqRel) {
-            self.clear_native_textures();
-        }
-
-        let autotest = crate::is_autotest_enabled();
-        if autotest {
-            poll_autotest_overlay_cmd();
-        }
-
-        let now_instant = Instant::now();
-        let overlay_visible = is_overlay_visible();
-        let show_pinned_hud = self.ui_state.pin_fps_hud;
-        let chat_open = chat::is_chat_input_open();
-        let has_recent_chat = chat_hud()
-            .try_lock()
-            .map(|hud| hud.has_visible_lines(now_instant))
-            .unwrap_or(false);
-
-        if !overlay_visible && !show_pinned_hud && !chat_open && !has_recent_chat {
-            OVERLAY_WANTS_POINTER.store(false, Ordering::Relaxed);
-            OVERLAY_WANTS_KEYBOARD.store(false, Ordering::Release);
-            sync_input_actions_blocked();
-            if let Ok(mut q) = input_queue().try_lock() {
-                q.clear();
+        unsafe {
+            let now = qpc_now_sec();
+            let dt_ms = ((now - self.last_present_sec) * 1000.0).clamp(0.0, 1000.0) as f32;
+            self.last_present_sec = now;
+            if dt_ms > 0.0 {
+                PRESENT_FRAME_MS_BITS.store(dt_ms.to_bits(), Ordering::Relaxed);
             }
-            return;
-        }
 
-        let tabs = if overlay_visible {
-            if let Some(fresh) = plugins::try_snapshot_for_ui() {
-                self.ui_state.cached_plugins = fresh;
+            if let Some(timer) = self.gpu_timer.as_mut() {
+                timer.on_present(&self.context);
             }
-            match ui_tabs().try_lock() {
-                Ok(g) => g.clone(),
-                Err(_) => Vec::new(),
-            }
-        } else {
-            Vec::new()
-        };
 
-        if autotest && overlay_visible && AUTOTEST_SELECT_SPAWNER_TAB.load(Ordering::Acquire) {
-            if let Some(spawner_tab) = tabs
-                .iter()
-                .find(|t| t.title.eq_ignore_ascii_case("Spawner"))
+            let raw_gpu_ms = f32::from_bits(GPU_FRAME_MS_BITS.load(Ordering::Relaxed));
+            self.ui_state.hud.update(now, dt_ms, raw_gpu_ms);
+
+            if PENDING_CLEAR_NATIVE_TEXTURES.swap(false, Ordering::AcqRel) {
+                self.clear_native_textures();
+            }
+
+            let autotest = crate::is_autotest_enabled();
+            if autotest {
+                poll_autotest_overlay_cmd();
+            }
+
+            let now_instant = Instant::now();
+            let overlay_visible = is_overlay_visible();
+            let show_pinned_hud = self.ui_state.pin_fps_hud;
+            let chat_open = chat::is_chat_input_open();
+            let has_recent_chat = chat_hud()
+                .try_lock()
+                .map(|hud| hud.has_visible_lines(now_instant))
+                .unwrap_or(false);
+
+            if !overlay_visible && !show_pinned_hud && !chat_open && !has_recent_chat {
+                OVERLAY_WANTS_POINTER.store(false, Ordering::Relaxed);
+                OVERLAY_WANTS_KEYBOARD.store(false, Ordering::Release);
+                sync_input_actions_blocked();
+                if let Ok(mut q) = input_queue().try_lock() {
+                    q.clear();
+                }
+                return;
+            }
+
+            let tabs = if overlay_visible {
+                if let Some(fresh) = plugins::try_snapshot_for_ui() {
+                    self.ui_state.cached_plugins = fresh;
+                }
+                match ui_tabs().try_lock() {
+                    Ok(g) => g.clone(),
+                    Err(_) => Vec::new(),
+                }
+            } else {
+                Vec::new()
+            };
+
+            if autotest
+                && overlay_visible
+                && AUTOTEST_SELECT_SPAWNER_TAB.load(Ordering::Acquire)
+                && let Some(spawner_tab) = tabs
+                    .iter()
+                    .find(|t| t.title.eq_ignore_ascii_case("Spawner"))
             {
                 self.ui_state.detached_tabs.remove(&spawner_tab.title);
                 self.ui_state.active_tab_id = spawner_tab.id;
                 AUTOTEST_SELECT_SPAWNER_TAB.store(false, Ordering::Release);
             }
-        }
 
-        let Some(rtv) = self.ensure_rtv(swap_chain).cloned() else {
-            return;
-        };
+            let Some(rtv) = self.ensure_rtv(swap_chain).cloned() else {
+                return;
+            };
 
-        let mut client_rect = RECT::default();
-        let _ = GetClientRect(self.hwnd, &mut client_rect);
-        let width = (client_rect.right - client_rect.left).max(1) as f32;
-        let height = (client_rect.bottom - client_rect.top).max(1) as f32;
+            let mut client_rect = RECT::default();
+            let _ = GetClientRect(self.hwnd, &mut client_rect);
+            let width = (client_rect.right - client_rect.left).max(1) as f32;
+            let height = (client_rect.bottom - client_rect.top).max(1) as f32;
 
-        let capture_input = overlay_visible || chat_open;
-        let events = if capture_input {
-            match input_queue().try_lock() {
-                Ok(mut q) => core::mem::take(&mut *q),
-                Err(_) => Vec::new(),
-            }
-        } else {
-            if let Ok(mut q) = input_queue().try_lock() {
-                q.clear();
-            }
-            Vec::new()
-        };
-
-        let raw_input = RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, height))),
-            time: Some((now - self.start_time_sec).max(0.0)),
-            modifiers: if capture_input {
-                current_win32_modifiers()
+            let capture_input = overlay_visible || chat_open;
+            let events = if capture_input {
+                match input_queue().try_lock() {
+                    Ok(mut q) => core::mem::take(&mut *q),
+                    Err(_) => Vec::new(),
+                }
             } else {
-                Modifiers::NONE
-            },
-            events,
-            ..RawInput::default()
-        };
+                if let Ok(mut q) = input_queue().try_lock() {
+                    q.clear();
+                }
+                Vec::new()
+            };
 
-        let cursor_forced = crate::cursor::is_cursor_forced();
-        let ui_state = &mut self.ui_state;
-        let full_output = {
-            let _tex_bridge = NativeTextureBridgeGuard::enter(
-                &self.device,
-                &self.context,
-                &mut self.renderer,
-                &mut self.native_textures,
-            );
-            self.egui_ctx.run_ui(raw_input, |ui| {
-                draw_overlay_frame(ui.ctx(), ui_state, &tabs, overlay_visible, cursor_forced);
-                draw_chat_hud(ui.ctx(), now_instant, ui_state.chat_font_size);
-            })
-        };
+            let raw_input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, height))),
+                time: Some((now - self.start_time_sec).max(0.0)),
+                modifiers: if capture_input {
+                    current_win32_modifiers()
+                } else {
+                    Modifiers::NONE
+                },
+                events,
+                ..RawInput::default()
+            };
 
-        // Re-read OVERLAY_VISIBLE after `run_ui` so closing F9 mid-frame from WndProc can never
-        // be overwritten by stale pointer/keyboard capture flags from the frame that just finished.
-        let still_visible = is_overlay_visible();
-        let wants_kb = if still_visible {
-            self.egui_ctx.egui_wants_keyboard_input()
-        } else {
-            false
-        };
-        if still_visible {
-            OVERLAY_WANTS_POINTER.store(
-                self.egui_ctx.egui_wants_pointer_input() || self.egui_ctx.is_pointer_over_egui(),
-                Ordering::Relaxed,
-            );
-        } else {
-            // Pinned FPS HUD & fading recent chat lines are strictly non-interactive click-through.
-            OVERLAY_WANTS_POINTER.store(false, Ordering::Relaxed);
-        }
-        OVERLAY_WANTS_KEYBOARD.store(wants_kb, Ordering::Release);
-        sync_input_actions_blocked();
+            let cursor_forced = crate::cursor::is_cursor_forced();
+            let ui_state = &mut self.ui_state;
+            let full_output = {
+                let _tex_bridge = NativeTextureBridgeGuard::enter(
+                    &self.device,
+                    &self.context,
+                    &mut self.renderer,
+                    &mut self.native_textures,
+                );
+                self.egui_ctx.run_ui(raw_input, |ui| {
+                    draw_overlay_frame(ui.ctx(), ui_state, &tabs, overlay_visible, cursor_forced);
+                    draw_chat_hud(ui.ctx(), now_instant, ui_state.chat_font_size);
+                })
+            };
 
-        let (renderer_output, platform_output, _viewport_output) =
-            egui_directx11::split_output(full_output);
-
-        for cmd in &platform_output.commands {
-            if let egui::OutputCommand::CopyText(text) = cmd {
-                copy_utf8_to_win32_clipboard(self.hwnd, text);
+            // Re-read OVERLAY_VISIBLE after `run_ui` so closing F9 mid-frame from WndProc can never
+            // be overwritten by stale pointer/keyboard capture flags from the frame that just finished.
+            let still_visible = is_overlay_visible();
+            let wants_kb = if still_visible {
+                self.egui_ctx.egui_wants_keyboard_input()
+            } else {
+                false
+            };
+            if still_visible {
+                OVERLAY_WANTS_POINTER.store(
+                    self.egui_ctx.egui_wants_pointer_input()
+                        || self.egui_ctx.is_pointer_over_egui(),
+                    Ordering::Relaxed,
+                );
+            } else {
+                // Pinned FPS HUD & fading recent chat lines are strictly non-interactive click-through.
+                OVERLAY_WANTS_POINTER.store(false, Ordering::Relaxed);
             }
+            OVERLAY_WANTS_KEYBOARD.store(wants_kb, Ordering::Release);
+            sync_input_actions_blocked();
+
+            let (renderer_output, platform_output, _viewport_output) =
+                egui_directx11::split_output(full_output);
+
+            for cmd in &platform_output.commands {
+                if let egui::OutputCommand::CopyText(text) = cmd {
+                    copy_utf8_to_win32_clipboard(self.hwnd, text);
+                }
+            }
+
+            let saved = SavedD3D11State::capture(&self.context);
+            let empty_ci: &[Option<ID3D11ClassInstance>] = &[];
+            self.context.GSSetShader(None, Some(empty_ci));
+            self.context.HSSetShader(None, Some(empty_ci));
+            self.context.DSSetShader(None, Some(empty_ci));
+            self.context.OMSetDepthStencilState(None, 0);
+
+            let _ = self
+                .renderer
+                .render(&self.context, &rtv, &self.egui_ctx, renderer_output);
+
+            if autotest {
+                let spawner_active = still_visible
+                    && tabs.iter().any(|t| {
+                        t.title.eq_ignore_ascii_case("Spawner")
+                            && (self.ui_state.active_tab_id == t.id
+                                || self.ui_state.detached_tabs.contains(&t.title))
+                    });
+                host_api::set_shared_flag_str(
+                    FLAG_AUTOTEST_OVERLAY_VISIBLE,
+                    u8::from(still_visible),
+                );
+                host_api::set_shared_flag_str(
+                    FLAG_AUTOTEST_SPAWNER_TAB_ACTIVE,
+                    u8::from(spawner_active),
+                );
+            }
+
+            self.native_textures
+                .flush_pending_unregisters(&mut self.renderer);
+
+            saved.restore(&self.context);
         }
-
-        let saved = SavedD3D11State::capture(&self.context);
-        let empty_ci: &[Option<ID3D11ClassInstance>] = &[];
-        self.context.GSSetShader(None, Some(empty_ci));
-        self.context.HSSetShader(None, Some(empty_ci));
-        self.context.DSSetShader(None, Some(empty_ci));
-        self.context.OMSetDepthStencilState(None, 0);
-
-        let _ = self
-            .renderer
-            .render(&self.context, &rtv, &self.egui_ctx, renderer_output);
-
-        if autotest {
-            let spawner_active = still_visible
-                && tabs.iter().any(|t| {
-                    t.title.eq_ignore_ascii_case("Spawner")
-                        && (self.ui_state.active_tab_id == t.id
-                            || self.ui_state.detached_tabs.contains(&t.title))
-                });
-            host_api::set_shared_flag_str(FLAG_AUTOTEST_OVERLAY_VISIBLE, u8::from(still_visible));
-            host_api::set_shared_flag_str(
-                FLAG_AUTOTEST_SPAWNER_TAB_ACTIVE,
-                u8::from(spawner_active),
-            );
-        }
-
-        self.native_textures
-            .flush_pending_unregisters(&mut self.renderer);
-
-        saved.restore(&self.context);
     }
 }
 
@@ -463,83 +476,87 @@ impl Drop for OverlayRuntime {
 }
 
 unsafe fn copy_utf8_to_win32_clipboard(hwnd: HWND, text: &str) {
-    const CF_UNICODETEXT: u32 = 13;
-    const GMEM_MOVEABLE: u32 = 0x0002;
+    unsafe {
+        const CF_UNICODETEXT: u32 = 13;
+        const GMEM_MOVEABLE: u32 = 0x0002;
 
-    #[link(name = "user32")]
-    extern "system" {
-        fn OpenClipboard(hwnd_new_owner: *mut c_void) -> i32;
-        fn EmptyClipboard() -> i32;
-        fn SetClipboardData(format: u32, mem: *mut c_void) -> *mut c_void;
-        fn CloseClipboard() -> i32;
-    }
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn OpenClipboard(hwnd_new_owner: *mut c_void) -> i32;
+            fn EmptyClipboard() -> i32;
+            fn SetClipboardData(format: u32, mem: *mut c_void) -> *mut c_void;
+            fn CloseClipboard() -> i32;
+        }
 
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn GlobalAlloc(flags: u32, bytes: usize) -> *mut c_void;
-        fn GlobalLock(mem: *mut c_void) -> *mut c_void;
-        fn GlobalUnlock(mem: *mut c_void) -> i32;
-        fn GlobalFree(mem: *mut c_void) -> *mut c_void;
-    }
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GlobalAlloc(flags: u32, bytes: usize) -> *mut c_void;
+            fn GlobalLock(mem: *mut c_void) -> *mut c_void;
+            fn GlobalUnlock(mem: *mut c_void) -> i32;
+            fn GlobalFree(mem: *mut c_void) -> *mut c_void;
+        }
 
-    if OpenClipboard(hwnd.0) == 0 {
-        return;
-    }
-    let _ = EmptyClipboard();
-    let wide = crate::wide_nul(text);
-    let bytes = wide.len() * size_of::<u16>();
-    let hmem = GlobalAlloc(GMEM_MOVEABLE, bytes);
-    if !hmem.is_null() {
-        let dst = GlobalLock(hmem) as *mut u16;
-        if !dst.is_null() {
-            core::ptr::copy_nonoverlapping(wide.as_ptr(), dst, wide.len());
-            GlobalUnlock(hmem);
-            if SetClipboardData(CF_UNICODETEXT, hmem).is_null() {
+        if OpenClipboard(hwnd.0) == 0 {
+            return;
+        }
+        let _ = EmptyClipboard();
+        let wide = crate::wide_nul(text);
+        let bytes = wide.len() * size_of::<u16>();
+        let hmem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+        if !hmem.is_null() {
+            let dst = GlobalLock(hmem) as *mut u16;
+            if !dst.is_null() {
+                core::ptr::copy_nonoverlapping(wide.as_ptr(), dst, wide.len());
+                GlobalUnlock(hmem);
+                if SetClipboardData(CF_UNICODETEXT, hmem).is_null() {
+                    GlobalFree(hmem);
+                }
+            } else {
                 GlobalFree(hmem);
             }
-        } else {
-            GlobalFree(hmem);
         }
+        let _ = CloseClipboard();
     }
-    let _ = CloseClipboard();
 }
 
 pub(super) unsafe fn read_utf8_from_win32_clipboard(hwnd: HWND) -> Option<String> {
-    const CF_UNICODETEXT: u32 = 13;
-    const MAX_CLIPBOARD_UTF16_UNITS: usize = 16 * 1024;
+    unsafe {
+        const CF_UNICODETEXT: u32 = 13;
+        const MAX_CLIPBOARD_UTF16_UNITS: usize = 16 * 1024;
 
-    #[link(name = "user32")]
-    extern "system" {
-        fn OpenClipboard(hwnd_new_owner: *mut c_void) -> i32;
-        fn GetClipboardData(format: u32) -> *mut c_void;
-        fn CloseClipboard() -> i32;
-    }
-
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn GlobalLock(mem: *mut c_void) -> *mut c_void;
-        fn GlobalUnlock(mem: *mut c_void) -> i32;
-    }
-
-    if OpenClipboard(hwnd.0) == 0 {
-        return None;
-    }
-    let mut out = None;
-    let hmem = GetClipboardData(CF_UNICODETEXT);
-    if !hmem.is_null() {
-        let src = GlobalLock(hmem) as *const u16;
-        if !src.is_null() {
-            let mut len = 0usize;
-            while len < MAX_CLIPBOARD_UTF16_UNITS && *src.add(len) != 0 {
-                len += 1;
-            }
-            let slice = core::slice::from_raw_parts(src, len);
-            out = Some(String::from_utf16_lossy(slice));
-            GlobalUnlock(hmem);
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn OpenClipboard(hwnd_new_owner: *mut c_void) -> i32;
+            fn GetClipboardData(format: u32) -> *mut c_void;
+            fn CloseClipboard() -> i32;
         }
+
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GlobalLock(mem: *mut c_void) -> *mut c_void;
+            fn GlobalUnlock(mem: *mut c_void) -> i32;
+        }
+
+        if OpenClipboard(hwnd.0) == 0 {
+            return None;
+        }
+        let mut out = None;
+        let hmem = GetClipboardData(CF_UNICODETEXT);
+        if !hmem.is_null() {
+            let src = GlobalLock(hmem) as *const u16;
+            if !src.is_null() {
+                let mut len = 0usize;
+                while len < MAX_CLIPBOARD_UTF16_UNITS && *src.add(len) != 0 {
+                    len += 1;
+                }
+                let slice = core::slice::from_raw_parts(src, len);
+                out = Some(String::from_utf16_lossy(slice));
+                GlobalUnlock(hmem);
+            }
+        }
+        let _ = CloseClipboard();
+        out
     }
-    let _ = CloseClipboard();
-    out
 }
 
 // --- SwapChain Detours ---
@@ -549,35 +566,37 @@ unsafe extern "system" fn detour_present(
     sync_interval: u32,
     flags: u32,
 ) -> HRESULT {
-    if should_run_overlay_present_work(OVERLAY_SHUTTING_DOWN.load(Ordering::Acquire)) {
-        guard_ffi("dx11_present", (), || {
-            if !this.is_null() {
-                if let Some(swap_chain) = IDXGISwapChain::from_raw_borrowed(&this) {
+    unsafe {
+        if should_run_overlay_present_work(OVERLAY_SHUTTING_DOWN.load(Ordering::Acquire)) {
+            guard_ffi("dx11_present", (), || {
+                if !this.is_null()
+                    && let Some(swap_chain) = IDXGISwapChain::from_raw_borrowed(&this)
+                {
                     let mut guard = overlay_store().lock().unwrap_or_else(|e| e.into_inner());
                     if !should_run_overlay_present_work(
                         OVERLAY_SHUTTING_DOWN.load(Ordering::Acquire),
                     ) {
                         return;
                     }
-                    if guard.is_none() {
-                        if let Ok(rt) = OverlayRuntime::init_from_swapchain(swap_chain) {
-                            *guard = Some(rt);
-                        }
+                    if guard.is_none()
+                        && let Ok(rt) = OverlayRuntime::init_from_swapchain(swap_chain)
+                    {
+                        *guard = Some(rt);
                     }
                     if let Some(rt) = guard.as_mut() {
                         rt.render_frame(swap_chain);
                     }
                 }
-            }
-        });
-    }
+            });
+        }
 
-    let orig_addr = ORIG_PRESENT.load(Ordering::Acquire);
-    if orig_addr != 0 {
-        let orig: FnPresent = core::mem::transmute(orig_addr);
-        orig(this, sync_interval, flags)
-    } else {
-        S_OK
+        let orig_addr = ORIG_PRESENT.load(Ordering::Acquire);
+        if orig_addr != 0 {
+            let orig: FnPresent = core::mem::transmute(orig_addr);
+            orig(this, sync_interval, flags)
+        } else {
+            S_OK
+        }
     }
 }
 
@@ -589,29 +608,31 @@ unsafe extern "system" fn detour_resize_buffers(
     new_format: DXGI_FORMAT,
     swap_chain_flags: u32,
 ) -> HRESULT {
-    if should_run_overlay_present_work(OVERLAY_SHUTTING_DOWN.load(Ordering::Acquire)) {
-        guard_ffi("dx11_resize_buffers", (), || {
-            if let Ok(mut guard) = overlay_store().lock() {
-                if let Some(rt) = guard.as_mut() {
+    unsafe {
+        if should_run_overlay_present_work(OVERLAY_SHUTTING_DOWN.load(Ordering::Acquire)) {
+            guard_ffi("dx11_resize_buffers", (), || {
+                if let Ok(mut guard) = overlay_store().lock()
+                    && let Some(rt) = guard.as_mut()
+                {
                     rt.release_rtv();
                 }
-            }
-        });
-    }
+            });
+        }
 
-    let orig_addr = ORIG_RESIZE_BUFFERS.load(Ordering::Acquire);
-    if orig_addr != 0 {
-        let orig: FnResizeBuffers = core::mem::transmute(orig_addr);
-        orig(
-            this,
-            buffer_count,
-            width,
-            height,
-            new_format,
-            swap_chain_flags,
-        )
-    } else {
-        S_OK
+        let orig_addr = ORIG_RESIZE_BUFFERS.load(Ordering::Acquire);
+        if orig_addr != 0 {
+            let orig: FnResizeBuffers = core::mem::transmute(orig_addr);
+            orig(
+                this,
+                buffer_count,
+                width,
+                height,
+                new_format,
+                swap_chain_flags,
+            )
+        } else {
+            S_OK
+        }
     }
 }
 

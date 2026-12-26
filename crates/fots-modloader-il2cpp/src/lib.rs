@@ -6,4 +6,4 @@ pub mod verify;
 
 pub use api::Il2CppApi;
 pub use types::*;
-pub use verify::{compute_file_sha256, verify_game_assembly_sha256, EXPECTED_GAME_ASSEMBLY_SHA256};
+pub use verify::{EXPECTED_GAME_ASSEMBLY_SHA256, compute_file_sha256, verify_game_assembly_sha256};

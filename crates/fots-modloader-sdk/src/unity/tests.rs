@@ -79,12 +79,10 @@ fn unity_helpers_handle_null_and_uninitialized_api_safely() {
         assert!(set_behaviour_enabled(core::ptr::null_mut(), false).is_err());
         assert!(set_transform_position(core::ptr::null_mut(), Vector3::default()).is_err());
         assert!(set_transform_rotation(core::ptr::null_mut(), Quaternion::default()).is_err());
-        assert!(get_components_in_children(
-            core::ptr::null_mut(),
-            types::unity_engine::TRANSFORM,
-            true
-        )
-        .is_empty());
+        assert!(
+            get_components_in_children(core::ptr::null_mut(), types::unity_engine::TRANSFORM, true)
+                .is_empty()
+        );
         assert!(resources_find_objects_of_type_all_raw(core::ptr::null_mut()).is_err());
         assert!(get_game_manager_instance().is_none());
         assert!(is_item_character(core::ptr::null_mut()));

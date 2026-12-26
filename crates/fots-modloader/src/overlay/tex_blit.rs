@@ -12,19 +12,18 @@ use super::dx11_state::SavedD3D11State;
 use core::ffi::c_void;
 use core::mem::size_of;
 use fots_modloader_sdk::log;
-use windows::core::{s, Interface};
 use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
 use windows::Win32::Graphics::Direct3D::{
-    ID3DBlob, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST, D3D_SRV_DIMENSION_TEXTURE2D,
+    D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST, D3D_SRV_DIMENSION_TEXTURE2D, ID3DBlob,
 };
 use windows::Win32::Graphics::Direct3D11::{
+    D3D11_BIND_CONSTANT_BUFFER, D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE,
+    D3D11_BUFFER_DESC, D3D11_CULL_NONE, D3D11_FILL_SOLID, D3D11_RASTERIZER_DESC,
+    D3D11_RENDER_TARGET_VIEW_DESC, D3D11_RTV_DIMENSION_TEXTURE2D, D3D11_SHADER_RESOURCE_VIEW_DESC,
+    D3D11_TEX2D_RTV, D3D11_TEX2D_SRV, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, D3D11_VIEWPORT,
     ID3D11Buffer, ID3D11ClassInstance, ID3D11Device, ID3D11DeviceContext, ID3D11PixelShader,
     ID3D11RasterizerState, ID3D11RenderTargetView, ID3D11ShaderResourceView, ID3D11Texture2D,
-    ID3D11VertexShader, D3D11_BIND_CONSTANT_BUFFER, D3D11_BIND_RENDER_TARGET,
-    D3D11_BIND_SHADER_RESOURCE, D3D11_BUFFER_DESC, D3D11_CULL_NONE, D3D11_FILL_SOLID,
-    D3D11_RASTERIZER_DESC, D3D11_RENDER_TARGET_VIEW_DESC, D3D11_RTV_DIMENSION_TEXTURE2D,
-    D3D11_SHADER_RESOURCE_VIEW_DESC, D3D11_TEX2D_RTV, D3D11_TEX2D_SRV, D3D11_TEXTURE2D_DESC,
-    D3D11_USAGE_DEFAULT, D3D11_VIEWPORT,
+    ID3D11VertexShader,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM_SRGB, DXGI_FORMAT_B8G8R8X8_UNORM_SRGB,
@@ -32,6 +31,7 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT_BC7_UNORM_SRGB, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
     DXGI_SAMPLE_DESC,
 };
+use windows::core::{Interface, s};
 
 const MAX_BLIT_DIM_BEFORE_HALVING: u32 = 1024;
 
@@ -145,36 +145,38 @@ unsafe fn compile_shader(
     entry: windows::core::PCSTR,
     target: windows::core::PCSTR,
 ) -> Option<ID3DBlob> {
-    let mut code: Option<ID3DBlob> = None;
-    let mut errors: Option<ID3DBlob> = None;
-    let hr = D3DCompile(
-        BLIT_HLSL.as_ptr() as *const c_void,
-        BLIT_HLSL.len(),
-        None,
-        None,
-        None,
-        entry,
-        target,
-        0,
-        0,
-        &mut code,
-        Some(&mut errors),
-    );
-    if hr.is_err() {
-        if let Some(err_blob) = errors {
-            let ptr = err_blob.GetBufferPointer() as *const u8;
-            let len = err_blob.GetBufferSize();
-            if !ptr.is_null() && len > 0 {
-                let msg = String::from_utf8_lossy(core::slice::from_raw_parts(ptr, len));
-                log::log_warn(
-                    "overlay",
-                    format!("NativeTextureBlitter D3DCompile failed: {}", msg.trim()),
-                );
+    unsafe {
+        let mut code: Option<ID3DBlob> = None;
+        let mut errors: Option<ID3DBlob> = None;
+        let hr = D3DCompile(
+            BLIT_HLSL.as_ptr() as *const c_void,
+            BLIT_HLSL.len(),
+            None,
+            None,
+            None,
+            entry,
+            target,
+            0,
+            0,
+            &mut code,
+            Some(&mut errors),
+        );
+        if hr.is_err() {
+            if let Some(err_blob) = errors {
+                let ptr = err_blob.GetBufferPointer() as *const u8;
+                let len = err_blob.GetBufferSize();
+                if !ptr.is_null() && len > 0 {
+                    let msg = String::from_utf8_lossy(core::slice::from_raw_parts(ptr, len));
+                    log::log_warn(
+                        "overlay",
+                        format!("NativeTextureBlitter D3DCompile failed: {}", msg.trim()),
+                    );
+                }
             }
+            return None;
         }
-        return None;
+        code
     }
-    code
 }
 
 /// Cached DX11 fullscreen-triangle blitter owned by [`super::dx11_state::NativeTextureCache`].
@@ -187,54 +189,56 @@ pub(super) struct NativeTextureBlitter {
 
 impl NativeTextureBlitter {
     pub(super) unsafe fn new(device: &ID3D11Device) -> Option<Self> {
-        let vs_blob = compile_shader(s!("vs_main"), s!("vs_4_0"))?;
-        let ps_blob = compile_shader(s!("ps_main"), s!("ps_4_0"))?;
+        unsafe {
+            let vs_blob = compile_shader(s!("vs_main"), s!("vs_4_0"))?;
+            let ps_blob = compile_shader(s!("ps_main"), s!("ps_4_0"))?;
 
-        let vs_bytes = core::slice::from_raw_parts(
-            vs_blob.GetBufferPointer() as *const u8,
-            vs_blob.GetBufferSize(),
-        );
-        let ps_bytes = core::slice::from_raw_parts(
-            ps_blob.GetBufferPointer() as *const u8,
-            ps_blob.GetBufferSize(),
-        );
+            let vs_bytes = core::slice::from_raw_parts(
+                vs_blob.GetBufferPointer() as *const u8,
+                vs_blob.GetBufferSize(),
+            );
+            let ps_bytes = core::slice::from_raw_parts(
+                ps_blob.GetBufferPointer() as *const u8,
+                ps_blob.GetBufferSize(),
+            );
 
-        let mut vs: Option<ID3D11VertexShader> = None;
-        device
-            .CreateVertexShader(vs_bytes, None, Some(&mut vs))
-            .ok()?;
-        let mut ps: Option<ID3D11PixelShader> = None;
-        device
-            .CreatePixelShader(ps_bytes, None, Some(&mut ps))
-            .ok()?;
+            let mut vs: Option<ID3D11VertexShader> = None;
+            device
+                .CreateVertexShader(vs_bytes, None, Some(&mut vs))
+                .ok()?;
+            let mut ps: Option<ID3D11PixelShader> = None;
+            device
+                .CreatePixelShader(ps_bytes, None, Some(&mut ps))
+                .ok()?;
 
-        let rs_desc = D3D11_RASTERIZER_DESC {
-            FillMode: D3D11_FILL_SOLID,
-            CullMode: D3D11_CULL_NONE,
-            DepthClipEnable: false.into(),
-            ScissorEnable: false.into(),
-            ..Default::default()
-        };
-        let mut rs_state: Option<ID3D11RasterizerState> = None;
-        device
-            .CreateRasterizerState(&rs_desc, Some(&mut rs_state))
-            .ok()?;
+            let rs_desc = D3D11_RASTERIZER_DESC {
+                FillMode: D3D11_FILL_SOLID,
+                CullMode: D3D11_CULL_NONE,
+                DepthClipEnable: false.into(),
+                ScissorEnable: false.into(),
+                ..Default::default()
+            };
+            let mut rs_state: Option<ID3D11RasterizerState> = None;
+            device
+                .CreateRasterizerState(&rs_desc, Some(&mut rs_state))
+                .ok()?;
 
-        let cb_desc = D3D11_BUFFER_DESC {
-            ByteWidth: size_of::<BlitParams>() as u32,
-            Usage: D3D11_USAGE_DEFAULT,
-            BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32,
-            ..Default::default()
-        };
-        let mut cb: Option<ID3D11Buffer> = None;
-        device.CreateBuffer(&cb_desc, None, Some(&mut cb)).ok()?;
+            let cb_desc = D3D11_BUFFER_DESC {
+                ByteWidth: size_of::<BlitParams>() as u32,
+                Usage: D3D11_USAGE_DEFAULT,
+                BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32,
+                ..Default::default()
+            };
+            let mut cb: Option<ID3D11Buffer> = None;
+            device.CreateBuffer(&cb_desc, None, Some(&mut cb)).ok()?;
 
-        Some(Self {
-            vs: vs?,
-            ps: ps?,
-            rs_state: rs_state?,
-            cb: cb?,
-        })
+            Some(Self {
+                vs: vs?,
+                ps: ps?,
+                rs_state: rs_state?,
+                cb: cb?,
+            })
+        }
     }
 
     /// Blit a 2D Unity texture SRV into a freshly allocated premultiplied sRGB `R8G8B8A8_UNORM`
@@ -246,27 +250,29 @@ impl NativeTextureBlitter {
         src_srv: &ID3D11ShaderResourceView,
         src_desc: &D3D11_TEXTURE2D_DESC,
     ) -> Option<ID3D11ShaderResourceView> {
-        let (out_w, out_h, scale) = choose_blit_dimensions(src_desc.Width, src_desc.Height);
-        let is_srgb = is_srgb_dxgi_format(src_desc.Format);
-        let srv = self.blit_with_explicit_dims(
-            device,
-            ctx,
-            src_srv,
-            src_desc.Width,
-            src_desc.Height,
-            out_w,
-            out_h,
-            scale,
-            is_srgb,
-        )?;
-        log::log_info(
-            "overlay",
-            format!(
-                "converted Unity texture {}x{} (fmt={:?}, srgb={}) -> {}x{} R8G8B8A8_UNORM premul (scale={})",
-                src_desc.Width, src_desc.Height, src_desc.Format, is_srgb, out_w, out_h, scale
-            ),
-        );
-        Some(srv)
+        unsafe {
+            let (out_w, out_h, scale) = choose_blit_dimensions(src_desc.Width, src_desc.Height);
+            let is_srgb = is_srgb_dxgi_format(src_desc.Format);
+            let srv = self.blit_with_explicit_dims(
+                device,
+                ctx,
+                src_srv,
+                src_desc.Width,
+                src_desc.Height,
+                out_w,
+                out_h,
+                scale,
+                is_srgb,
+            )?;
+            log::log_info(
+                "overlay",
+                format!(
+                    "converted Unity texture {}x{} (fmt={:?}, srgb={}) -> {}x{} R8G8B8A8_UNORM premul (scale={})",
+                    src_desc.Width, src_desc.Height, src_desc.Format, is_srgb, out_w, out_h, scale
+                ),
+            );
+            Some(srv)
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -282,115 +288,118 @@ impl NativeTextureBlitter {
         scale: u32,
         is_srgb: bool,
     ) -> Option<ID3D11ShaderResourceView> {
-        let out_desc = D3D11_TEXTURE2D_DESC {
-            Width: out_w.max(1),
-            Height: out_h.max(1),
-            MipLevels: 1,
-            ArraySize: 1,
-            Format: DXGI_FORMAT_R8G8B8A8_UNORM,
-            SampleDesc: DXGI_SAMPLE_DESC {
-                Count: 1,
-                Quality: 0,
-            },
-            Usage: D3D11_USAGE_DEFAULT,
-            BindFlags: (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32,
-            CPUAccessFlags: 0,
-            MiscFlags: 0,
-        };
-        let mut out_tex: Option<ID3D11Texture2D> = None;
-        device
-            .CreateTexture2D(&out_desc, None, Some(&mut out_tex))
-            .ok()?;
-        let out_tex = out_tex?;
-
-        let rtv_desc = D3D11_RENDER_TARGET_VIEW_DESC {
-            Format: DXGI_FORMAT_R8G8B8A8_UNORM,
-            ViewDimension: D3D11_RTV_DIMENSION_TEXTURE2D,
-            Anonymous: windows::Win32::Graphics::Direct3D11::D3D11_RENDER_TARGET_VIEW_DESC_0 {
-                Texture2D: D3D11_TEX2D_RTV { MipSlice: 0 },
-            },
-        };
-        let mut out_rtv: Option<ID3D11RenderTargetView> = None;
-        device
-            .CreateRenderTargetView(&out_tex, Some(&rtv_desc), Some(&mut out_rtv))
-            .ok()?;
-        let out_rtv = out_rtv?;
-
-        let srv_desc = D3D11_SHADER_RESOURCE_VIEW_DESC {
-            Format: DXGI_FORMAT_R8G8B8A8_UNORM,
-            ViewDimension: D3D_SRV_DIMENSION_TEXTURE2D,
-            Anonymous: windows::Win32::Graphics::Direct3D11::D3D11_SHADER_RESOURCE_VIEW_DESC_0 {
-                Texture2D: D3D11_TEX2D_SRV {
-                    MostDetailedMip: 0,
-                    MipLevels: 1,
+        unsafe {
+            let out_desc = D3D11_TEXTURE2D_DESC {
+                Width: out_w.max(1),
+                Height: out_h.max(1),
+                MipLevels: 1,
+                ArraySize: 1,
+                Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
                 },
-            },
-        };
-        let mut out_srv: Option<ID3D11ShaderResourceView> = None;
-        device
-            .CreateShaderResourceView(&out_tex, Some(&srv_desc), Some(&mut out_srv))
-            .ok()?;
-        let out_srv = out_srv?;
+                Usage: D3D11_USAGE_DEFAULT,
+                BindFlags: (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32,
+                CPUAccessFlags: 0,
+                MiscFlags: 0,
+            };
+            let mut out_tex: Option<ID3D11Texture2D> = None;
+            device
+                .CreateTexture2D(&out_desc, None, Some(&mut out_tex))
+                .ok()?;
+            let out_tex = out_tex?;
 
-        let params = BlitParams {
-            is_srgb: u32::from(is_srgb),
-            scale: scale.max(1),
-            src_w: src_w.max(1),
-            src_h: src_h.max(1),
-        };
+            let rtv_desc = D3D11_RENDER_TARGET_VIEW_DESC {
+                Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+                ViewDimension: D3D11_RTV_DIMENSION_TEXTURE2D,
+                Anonymous: windows::Win32::Graphics::Direct3D11::D3D11_RENDER_TARGET_VIEW_DESC_0 {
+                    Texture2D: D3D11_TEX2D_RTV { MipSlice: 0 },
+                },
+            };
+            let mut out_rtv: Option<ID3D11RenderTargetView> = None;
+            device
+                .CreateRenderTargetView(&out_tex, Some(&rtv_desc), Some(&mut out_rtv))
+                .ok()?;
+            let out_rtv = out_rtv?;
 
-        let saved = SavedD3D11State::capture(ctx);
+            let srv_desc = D3D11_SHADER_RESOURCE_VIEW_DESC {
+                Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+                ViewDimension: D3D_SRV_DIMENSION_TEXTURE2D,
+                Anonymous:
+                    windows::Win32::Graphics::Direct3D11::D3D11_SHADER_RESOURCE_VIEW_DESC_0 {
+                        Texture2D: D3D11_TEX2D_SRV {
+                            MostDetailedMip: 0,
+                            MipLevels: 1,
+                        },
+                    },
+            };
+            let mut out_srv: Option<ID3D11ShaderResourceView> = None;
+            device
+                .CreateShaderResourceView(&out_tex, Some(&srv_desc), Some(&mut out_srv))
+                .ok()?;
+            let out_srv = out_srv?;
 
-        ctx.UpdateSubresource(
-            &self.cb,
-            0,
-            None,
-            (&params as *const BlitParams) as *const c_void,
-            0,
-            0,
-        );
+            let params = BlitParams {
+                is_srgb: u32::from(is_srgb),
+                scale: scale.max(1),
+                src_w: src_w.max(1),
+                src_h: src_h.max(1),
+            };
 
-        let vp = D3D11_VIEWPORT {
-            TopLeftX: 0.0,
-            TopLeftY: 0.0,
-            Width: out_w.max(1) as f32,
-            Height: out_h.max(1) as f32,
-            MinDepth: 0.0,
-            MaxDepth: 1.0,
-        };
-        let empty_ci: &[Option<ID3D11ClassInstance>] = &[];
-        let rtv_bind = [Some(out_rtv)];
-        let srv_bind = [Some(src_srv.clone())];
-        let cb_bind = [Some(self.cb.clone())];
+            let saved = SavedD3D11State::capture(ctx);
 
-        ctx.IASetInputLayout(None);
-        ctx.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        ctx.VSSetShader(&self.vs, Some(empty_ci));
-        ctx.PSSetShader(&self.ps, Some(empty_ci));
-        ctx.GSSetShader(None, Some(empty_ci));
-        ctx.HSSetShader(None, Some(empty_ci));
-        ctx.DSSetShader(None, Some(empty_ci));
-        ctx.RSSetState(&self.rs_state);
-        ctx.RSSetViewports(Some(&[vp]));
-        ctx.OMSetBlendState(None, None, u32::MAX);
-        ctx.OMSetDepthStencilState(None, 0);
-        ctx.OMSetRenderTargets(Some(&rtv_bind), None);
-        ctx.PSSetShaderResources(0, Some(&srv_bind));
-        ctx.PSSetConstantBuffers(0, Some(&cb_bind));
+            ctx.UpdateSubresource(
+                &self.cb,
+                0,
+                None,
+                (&params as *const BlitParams) as *const c_void,
+                0,
+                0,
+            );
 
-        ctx.Draw(3, 0);
+            let vp = D3D11_VIEWPORT {
+                TopLeftX: 0.0,
+                TopLeftY: 0.0,
+                Width: out_w.max(1) as f32,
+                Height: out_h.max(1) as f32,
+                MinDepth: 0.0,
+                MaxDepth: 1.0,
+            };
+            let empty_ci: &[Option<ID3D11ClassInstance>] = &[];
+            let rtv_bind = [Some(out_rtv)];
+            let srv_bind = [Some(src_srv.clone())];
+            let cb_bind = [Some(self.cb.clone())];
 
-        // Unbind SRV & RTV before restoring Unity's state to prevent D3D11 resource hazards.
-        let empty_srv: [Option<ID3D11ShaderResourceView>; 1] = [None];
-        let empty_rtv: [Option<ID3D11RenderTargetView>; 1] = [None];
-        ctx.PSSetShaderResources(0, Some(&empty_srv));
-        ctx.OMSetRenderTargets(Some(&empty_rtv), None);
+            ctx.IASetInputLayout(None);
+            ctx.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            ctx.VSSetShader(&self.vs, Some(empty_ci));
+            ctx.PSSetShader(&self.ps, Some(empty_ci));
+            ctx.GSSetShader(None, Some(empty_ci));
+            ctx.HSSetShader(None, Some(empty_ci));
+            ctx.DSSetShader(None, Some(empty_ci));
+            ctx.RSSetState(&self.rs_state);
+            ctx.RSSetViewports(Some(&[vp]));
+            ctx.OMSetBlendState(None, None, u32::MAX);
+            ctx.OMSetDepthStencilState(None, 0);
+            ctx.OMSetRenderTargets(Some(&rtv_bind), None);
+            ctx.PSSetShaderResources(0, Some(&srv_bind));
+            ctx.PSSetConstantBuffers(0, Some(&cb_bind));
 
-        saved.restore(ctx);
+            ctx.Draw(3, 0);
 
-        // Keep `out_tex` alive via `out_srv`'s internal COM reference.
-        let _ = out_tex.as_raw();
-        Some(out_srv)
+            // Unbind SRV & RTV before restoring Unity's state to prevent D3D11 resource hazards.
+            let empty_srv: [Option<ID3D11ShaderResourceView>; 1] = [None];
+            let empty_rtv: [Option<ID3D11RenderTargetView>; 1] = [None];
+            ctx.PSSetShaderResources(0, Some(&empty_srv));
+            ctx.OMSetRenderTargets(Some(&empty_rtv), None);
+
+            saved.restore(ctx);
+
+            // Keep `out_tex` alive via `out_srv`'s internal COM reference.
+            let _ = out_tex.as_raw();
+            Some(out_srv)
+        }
     }
 }
 
@@ -402,31 +411,33 @@ mod tests {
         D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_11_0,
     };
     use windows::Win32::Graphics::Direct3D11::{
-        D3D11CreateDevice, ID3D11Resource, D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_FLAG,
-        D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ, D3D11_SDK_VERSION, D3D11_SUBRESOURCE_DATA,
-        D3D11_USAGE_STAGING,
+        D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_FLAG, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE,
+        D3D11_SDK_VERSION, D3D11_SUBRESOURCE_DATA, D3D11_USAGE_STAGING, D3D11CreateDevice,
+        ID3D11Resource,
     };
     use windows::Win32::Graphics::Dxgi::Common::{
         DXGI_FORMAT_BC3_TYPELESS, DXGI_FORMAT_BC3_UNORM, DXGI_FORMAT_R8G8B8A8_TYPELESS,
     };
 
     unsafe fn make_warp_device() -> (ID3D11Device, ID3D11DeviceContext) {
-        let feature_levels = [D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1];
-        let mut device: Option<ID3D11Device> = None;
-        let mut ctx: Option<ID3D11DeviceContext> = None;
-        D3D11CreateDevice(
-            None,
-            D3D_DRIVER_TYPE_WARP,
-            HMODULE::default(),
-            D3D11_CREATE_DEVICE_FLAG(0),
-            Some(&feature_levels),
-            D3D11_SDK_VERSION,
-            Some(&mut device),
-            None,
-            Some(&mut ctx),
-        )
-        .expect("WARP D3D11CreateDevice failed");
-        (device.unwrap(), ctx.unwrap())
+        unsafe {
+            let feature_levels = [D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1];
+            let mut device: Option<ID3D11Device> = None;
+            let mut ctx: Option<ID3D11DeviceContext> = None;
+            D3D11CreateDevice(
+                None,
+                D3D_DRIVER_TYPE_WARP,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_FLAG(0),
+                Some(&feature_levels),
+                D3D11_SDK_VERSION,
+                Some(&mut device),
+                None,
+                Some(&mut ctx),
+            )
+            .expect("WARP D3D11CreateDevice failed");
+            (device.unwrap(), ctx.unwrap())
+        }
     }
 
     unsafe fn readback_srv_rgba(
@@ -436,44 +447,46 @@ mod tests {
         width: u32,
         height: u32,
     ) -> Vec<[u8; 4]> {
-        let res: ID3D11Resource = srv.GetResource().expect("GetResource");
-        let staging_desc = D3D11_TEXTURE2D_DESC {
-            Width: width,
-            Height: height,
-            MipLevels: 1,
-            ArraySize: 1,
-            Format: DXGI_FORMAT_R8G8B8A8_UNORM,
-            SampleDesc: DXGI_SAMPLE_DESC {
-                Count: 1,
-                Quality: 0,
-            },
-            Usage: D3D11_USAGE_STAGING,
-            BindFlags: 0,
-            CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
-            MiscFlags: 0,
-        };
-        let mut staging: Option<ID3D11Texture2D> = None;
-        device
-            .CreateTexture2D(&staging_desc, None, Some(&mut staging))
-            .expect("staging CreateTexture2D");
-        let staging = staging.unwrap();
-        let staging_res: ID3D11Resource = staging.cast().unwrap();
-        ctx.CopyResource(&staging_res, &res);
+        unsafe {
+            let res: ID3D11Resource = srv.GetResource().expect("GetResource");
+            let staging_desc = D3D11_TEXTURE2D_DESC {
+                Width: width,
+                Height: height,
+                MipLevels: 1,
+                ArraySize: 1,
+                Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
+                Usage: D3D11_USAGE_STAGING,
+                BindFlags: 0,
+                CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+                MiscFlags: 0,
+            };
+            let mut staging: Option<ID3D11Texture2D> = None;
+            device
+                .CreateTexture2D(&staging_desc, None, Some(&mut staging))
+                .expect("staging CreateTexture2D");
+            let staging = staging.unwrap();
+            let staging_res: ID3D11Resource = staging.cast().unwrap();
+            ctx.CopyResource(&staging_res, &res);
 
-        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-        ctx.Map(&staging_res, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
-            .expect("Map staging");
-        let mut out = Vec::with_capacity((width * height) as usize);
-        let base = mapped.pData as *const u8;
-        for y in 0..height {
-            let row = base.add((y * mapped.RowPitch) as usize);
-            for x in 0..width {
-                let px = row.add((x * 4) as usize);
-                out.push([*px, *px.add(1), *px.add(2), *px.add(3)]);
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            ctx.Map(&staging_res, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
+                .expect("Map staging");
+            let mut out = Vec::with_capacity((width * height) as usize);
+            let base = mapped.pData as *const u8;
+            for y in 0..height {
+                let row = base.add((y * mapped.RowPitch) as usize);
+                for x in 0..width {
+                    let px = row.add((x * 4) as usize);
+                    out.push([*px, *px.add(1), *px.add(2), *px.add(3)]);
+                }
             }
+            ctx.Unmap(&staging_res, 0);
+            out
         }
-        ctx.Unmap(&staging_res, 0);
-        out
     }
 
     #[test]

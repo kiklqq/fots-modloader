@@ -10,11 +10,11 @@
 
 use core::ffi::{c_char, c_void};
 use fots_modloader_abi::{
-    HostApi, PluginCallbacks, PluginInfo, UiApi, FOTS_ABI_VERSION, PLUGIN_FLAG_RUNTIME_INIT,
+    FOTS_ABI_VERSION, HostApi, PLUGIN_FLAG_RUNTIME_INIT, PluginCallbacks, PluginInfo, UiApi,
 };
 use fots_modloader_il2cpp::Il2CppApi;
 use fots_modloader_sdk::safety::guard_ffi;
-use fots_modloader_sdk::{to_cstring, GameManager, HostLog, Object, ProtoCharacter};
+use fots_modloader_sdk::{GameManager, HostLog, Object, ProtoCharacter, to_cstring};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 static HOST_LOG: HostLog = HostLog::new("minimal-mod");
@@ -31,7 +31,7 @@ static PLUGIN_INFO: PluginInfo = PluginInfo {
 };
 
 /// Required ABI v1 metadata export.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn fots_plugin_info() -> *const PluginInfo {
     &PLUGIN_INFO
 }
@@ -40,23 +40,23 @@ pub extern "C" fn fots_plugin_info() -> *const PluginInfo {
 ///
 /// # Safety
 /// `host` must be a valid `HostApi` pointer provided by `modloader.dll`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn fots_plugin_init(host: *const HostApi) -> i32 {
     if host.is_null() {
         return 0;
     }
-    let host = &*host;
+    let host = unsafe { &*host };
     if host.abi_version != FOTS_ABI_VERSION {
         return 0;
     }
 
     HOST_LOG.attach(host.log);
-    let ga_base = (host.game_assembly_base)();
+    let ga_base = unsafe { (host.game_assembly_base)() };
     if ga_base == 0 {
         HOST_LOG.error("GameAssembly.dll base is null");
         return 0;
     }
-    if let Err(err) = Il2CppApi::init_global(ga_base as *mut c_void) {
+    if let Err(err) = unsafe { Il2CppApi::init_global(ga_base as *mut c_void) } {
         HOST_LOG.error(format!("failed to bind Il2CppApi: {err}"));
         return 0;
     }
@@ -66,15 +66,17 @@ pub unsafe extern "C" fn fots_plugin_init(host: *const HostApi) -> i32 {
         on_application_quit: Some(on_application_quit),
         ..PluginCallbacks::default()
     };
-    (host.register_callbacks)(&callbacks);
-    (host.register_ui_tab)(c"Minimal Mod".as_ptr(), draw_tab, core::ptr::null_mut());
+    unsafe {
+        (host.register_callbacks)(&callbacks);
+        (host.register_ui_tab)(c"Minimal Mod".as_ptr(), draw_tab, core::ptr::null_mut());
+    }
 
     HOST_LOG.info("initialized minimal-mod example plugin");
     1
 }
 
 /// Optional shutdown hook invoked on game exit.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn fots_plugin_shutdown() {
     HOST_LOG.info("shutting down minimal-mod");
     HOST_LOG.detach();
@@ -91,9 +93,9 @@ unsafe extern "C" fn on_update(gm_ptr: *mut c_void, _dt_secs: f32, _user_data: *
             gm_ptr as usize
         ));
 
-        match GameManager::instance() {
+        match unsafe { GameManager::instance() } {
             Ok(Some(gm)) => {
-                if let Ok(down) = gm.get_down() {
+                if let Ok(down) = unsafe { gm.get_down() } {
                     HOST_LOG.info(format!(
                         "GameManager::get_down() = ({:.2}, {:.2}, {:.2})",
                         down.x, down.y, down.z
@@ -104,9 +106,10 @@ unsafe extern "C" fn on_update(gm_ptr: *mut c_void, _dt_secs: f32, _user_data: *
             Err(e) => HOST_LOG.error(format!("GameManager::instance() failed: {e}")),
         }
 
-        if let Ok(chars) = Object::find_objects_of_type::<ProtoCharacter>(true) {
-            LAST_CHAR_COUNT.store(chars.len(), Ordering::Relaxed);
-            HOST_LOG.info(format!("found {} Proto.Character object(s)", chars.len()));
+        if let Ok(chars) = unsafe { Object::find_objects_of_type::<ProtoCharacter>(true) } {
+            let count = unsafe { chars.len() };
+            LAST_CHAR_COUNT.store(count, Ordering::Relaxed);
+            HOST_LOG.info(format!("found {count} Proto.Character object(s)"));
         }
     });
 }
@@ -120,7 +123,7 @@ unsafe extern "C" fn draw_tab(ui: *mut c_void, api: *const UiApi, _user_data: *m
     if ui.is_null() || api.is_null() {
         return;
     }
-    guard_ffi("minimal_mod::draw_tab", (), || {
+    guard_ffi("minimal_mod::draw_tab", (), || unsafe {
         let api = &*api;
         (api.heading)(ui, c"Minimal Mod Example".as_ptr());
         let status = to_cstring(&format!(

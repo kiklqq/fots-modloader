@@ -4,9 +4,9 @@
 //! invoking IL2CPP methods, and uses [`CachedMethod`] / `il2cpp_runtime_invoke` for operations
 //! that may throw managed exceptions.
 
-use crate::generated::{offsets, rvas, types, TypeMeta};
+use crate::generated::{TypeMeta, offsets, rvas, types};
 use crate::il2cpp::invoke::{CachedMethod, CachedRvaMethod};
-use crate::il2cpp::{read_field, Il2CppArray, Il2CppType};
+use crate::il2cpp::{Il2CppArray, Il2CppType, read_field};
 use crate::unity::GameManager;
 use core::ffi::CStr;
 use fots_modloader_il2cpp::{
@@ -109,11 +109,13 @@ static METHOD_ITEM_IS_CHARACTER: CachedRvaMethod = CachedRvaMethod::new(
 /// `obj` must be null or point to a managed `UnityEngine.Object` subclass.
 #[inline]
 pub unsafe fn is_unity_object_alive(obj: *const Il2CppObject) -> bool {
-    if obj.is_null() {
-        return false;
+    unsafe {
+        if obj.is_null() {
+            return false;
+        }
+        let cached: usize = read_field(obj, UNITY_OBJECT_CACHED_PTR_OFFSET);
+        cached != 0
     }
-    let cached: usize = read_field(obj, UNITY_OBJECT_CACHED_PTR_OFFSET);
-    cached != 0
 }
 
 /// Read the runtime IL2CPP class name of `obj` (e.g. `"Character"`, `"ItemRestraint"`).
@@ -121,19 +123,21 @@ pub unsafe fn is_unity_object_alive(obj: *const Il2CppObject) -> bool {
 /// # Safety
 /// `obj` must be null or point to a valid managed object on an IL2CPP-attached thread.
 pub unsafe fn read_il2cpp_object_class_name(obj: *const Il2CppObject) -> Option<String> {
-    if obj.is_null() {
-        return None;
+    unsafe {
+        if obj.is_null() {
+            return None;
+        }
+        let api = Il2CppApi::get()?;
+        let klass = (api.il2cpp_object_get_class)(obj);
+        if klass.is_null() {
+            return None;
+        }
+        let raw = (api.il2cpp_class_get_name)(klass);
+        if raw.is_null() {
+            return None;
+        }
+        Some(CStr::from_ptr(raw).to_string_lossy().into_owned())
     }
-    let api = Il2CppApi::get()?;
-    let klass = (api.il2cpp_object_get_class)(obj);
-    if klass.is_null() {
-        return None;
-    }
-    let raw = (api.il2cpp_class_get_name)(klass);
-    if raw.is_null() {
-        return None;
-    }
-    Some(CStr::from_ptr(raw).to_string_lossy().into_owned())
 }
 
 /// Read `UnityEngine.Object.get_name()` (`0x2B25BE0`) via `il2cpp_runtime_invoke`.
@@ -141,13 +145,15 @@ pub unsafe fn read_il2cpp_object_class_name(obj: *const Il2CppObject) -> Option<
 /// # Safety
 /// Unity main thread only.
 pub unsafe fn read_unity_object_name(obj: *mut Il2CppObject) -> Option<String> {
-    if !is_unity_object_alive(obj) {
-        return None;
+    unsafe {
+        if !is_unity_object_alive(obj) {
+            return None;
+        }
+        let raw = METHOD_OBJECT_GET_NAME.call0(obj).ok()?;
+        read_il2cpp_string(raw as *mut RawIl2CppString)
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
     }
-    let raw = METHOD_OBJECT_GET_NAME.call0(obj).ok()?;
-    read_il2cpp_string(raw as *mut RawIl2CppString)
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
 }
 
 /// Call `UnityEngine.Component::get_gameObject()` (`0x2B1EA60`) via `il2cpp_runtime_invoke`.
@@ -155,11 +161,13 @@ pub unsafe fn read_unity_object_name(obj: *mut Il2CppObject) -> Option<String> {
 /// # Safety
 /// Unity main thread only.
 pub unsafe fn get_component_game_object(component: *mut Il2CppObject) -> Option<*mut Il2CppObject> {
-    if !is_unity_object_alive(component) {
-        return None;
+    unsafe {
+        if !is_unity_object_alive(component) {
+            return None;
+        }
+        let go = METHOD_COMPONENT_GET_GAME_OBJECT.call0(component).ok()?;
+        is_unity_object_alive(go).then_some(go)
     }
-    let go = METHOD_COMPONENT_GET_GAME_OBJECT.call0(component).ok()?;
-    is_unity_object_alive(go).then_some(go)
 }
 
 /// Call `UnityEngine.Component::get_transform()` (`0x2B1EB10`) via `il2cpp_runtime_invoke`.
@@ -167,11 +175,13 @@ pub unsafe fn get_component_game_object(component: *mut Il2CppObject) -> Option<
 /// # Safety
 /// Unity main thread only.
 pub unsafe fn get_component_transform(component: *mut Il2CppObject) -> Option<*mut Il2CppObject> {
-    if !is_unity_object_alive(component) {
-        return None;
+    unsafe {
+        if !is_unity_object_alive(component) {
+            return None;
+        }
+        let tf = METHOD_COMPONENT_GET_TRANSFORM.call0(component).ok()?;
+        is_unity_object_alive(tf).then_some(tf)
     }
-    let tf = METHOD_COMPONENT_GET_TRANSFORM.call0(component).ok()?;
-    is_unity_object_alive(tf).then_some(tf)
 }
 
 /// Call `UnityEngine.Transform::get_parent()` (`0x2B32EA0`) via `il2cpp_runtime_invoke`.
@@ -179,11 +189,13 @@ pub unsafe fn get_component_transform(component: *mut Il2CppObject) -> Option<*m
 /// # Safety
 /// Unity main thread only.
 pub unsafe fn get_transform_parent(transform: *mut Il2CppObject) -> Option<*mut Il2CppObject> {
-    if !is_unity_object_alive(transform) {
-        return None;
+    unsafe {
+        if !is_unity_object_alive(transform) {
+            return None;
+        }
+        let parent = METHOD_TRANSFORM_GET_PARENT.call0(transform).ok()?;
+        is_unity_object_alive(parent).then_some(parent)
     }
-    let parent = METHOD_TRANSFORM_GET_PARENT.call0(transform).ok()?;
-    is_unity_object_alive(parent).then_some(parent)
 }
 
 /// Call `UnityEngine.Transform::get_position()` (`0x2B35100`) using MSVC by-value `Vector3` ABI.
@@ -191,14 +203,16 @@ pub unsafe fn get_transform_parent(transform: *mut Il2CppObject) -> Option<*mut 
 /// # Safety
 /// Unity main thread only.
 pub unsafe fn get_transform_position(transform: *mut Il2CppObject) -> Option<Vector3> {
-    if !is_unity_object_alive(transform) {
-        return None;
+    unsafe {
+        if !is_unity_object_alive(transform) {
+            return None;
+        }
+        let api = Il2CppApi::get()?;
+        type FnGetPosition = unsafe extern "C" fn(*mut Il2CppObject, *const MethodInfo) -> Vector3;
+        let func: FnGetPosition =
+            core::mem::transmute(api.rva_ptr(rvas::unity_engine::transform::GET_POSITION.rva));
+        Some(func(transform, core::ptr::null()))
     }
-    let api = Il2CppApi::get()?;
-    type FnGetPosition = unsafe extern "C" fn(*mut Il2CppObject, *const MethodInfo) -> Vector3;
-    let func: FnGetPosition =
-        core::mem::transmute(api.rva_ptr(rvas::unity_engine::transform::GET_POSITION.rva));
-    Some(func(transform, core::ptr::null()))
 }
 
 /// Call `UnityEngine.Transform::set_position(Vector3)` (`0x2B35910`) via `il2cpp_runtime_invoke`.
@@ -209,8 +223,10 @@ pub unsafe fn set_transform_position(
     transform: *mut Il2CppObject,
     mut pos: Vector3,
 ) -> Result<(), String> {
-    let _ = METHOD_TRANSFORM_SET_POSITION.call1(transform, &mut pos)?;
-    Ok(())
+    unsafe {
+        let _ = METHOD_TRANSFORM_SET_POSITION.call1(transform, &mut pos)?;
+        Ok(())
+    }
 }
 
 /// Call `UnityEngine.Transform::get_rotation()` (`0x2B35270`) using MSVC by-value `Quaternion` ABI.
@@ -218,14 +234,17 @@ pub unsafe fn set_transform_position(
 /// # Safety
 /// Unity main thread only.
 pub unsafe fn get_transform_rotation(transform: *mut Il2CppObject) -> Option<Quaternion> {
-    if !is_unity_object_alive(transform) {
-        return None;
+    unsafe {
+        if !is_unity_object_alive(transform) {
+            return None;
+        }
+        let api = Il2CppApi::get()?;
+        type FnGetRotation =
+            unsafe extern "C" fn(*mut Il2CppObject, *const MethodInfo) -> Quaternion;
+        let func: FnGetRotation =
+            core::mem::transmute(api.rva_ptr(rvas::unity_engine::transform::GET_ROTATION.rva));
+        Some(func(transform, core::ptr::null()))
     }
-    let api = Il2CppApi::get()?;
-    type FnGetRotation = unsafe extern "C" fn(*mut Il2CppObject, *const MethodInfo) -> Quaternion;
-    let func: FnGetRotation =
-        core::mem::transmute(api.rva_ptr(rvas::unity_engine::transform::GET_ROTATION.rva));
-    Some(func(transform, core::ptr::null()))
 }
 
 /// Call `UnityEngine.Transform::set_rotation(Quaternion)` (`0x2B35A60`) via `il2cpp_runtime_invoke`.
@@ -236,8 +255,10 @@ pub unsafe fn set_transform_rotation(
     transform: *mut Il2CppObject,
     mut rot: Quaternion,
 ) -> Result<(), String> {
-    let _ = METHOD_TRANSFORM_SET_ROTATION.call1(transform, &mut rot)?;
-    Ok(())
+    unsafe {
+        let _ = METHOD_TRANSFORM_SET_ROTATION.call1(transform, &mut rot)?;
+        Ok(())
+    }
 }
 
 /// Call `UnityEngine.Transform::get_forward()` (`0x2B34BA0`) using MSVC by-value `Vector3` ABI.
@@ -245,14 +266,16 @@ pub unsafe fn set_transform_rotation(
 /// # Safety
 /// Unity main thread only.
 pub unsafe fn get_transform_forward(transform: *mut Il2CppObject) -> Option<Vector3> {
-    if !is_unity_object_alive(transform) {
-        return None;
+    unsafe {
+        if !is_unity_object_alive(transform) {
+            return None;
+        }
+        let api = Il2CppApi::get()?;
+        type FnGetForward = unsafe extern "C" fn(*mut Il2CppObject, *const MethodInfo) -> Vector3;
+        let func: FnGetForward =
+            core::mem::transmute(api.rva_ptr(rvas::unity_engine::transform::GET_FORWARD.rva));
+        Some(func(transform, core::ptr::null()))
     }
-    let api = Il2CppApi::get()?;
-    type FnGetForward = unsafe extern "C" fn(*mut Il2CppObject, *const MethodInfo) -> Vector3;
-    let func: FnGetForward =
-        core::mem::transmute(api.rva_ptr(rvas::unity_engine::transform::GET_FORWARD.rva));
-    Some(func(transform, core::ptr::null()))
 }
 
 /// Call `UnityEngine.GameObject::SetActive(bool)` (`0x2B21770`) via `il2cpp_runtime_invoke`.
@@ -263,9 +286,11 @@ pub unsafe fn set_game_object_active(
     game_object: *mut Il2CppObject,
     active: bool,
 ) -> Result<(), String> {
-    let mut flag = u8::from(active);
-    let _ = METHOD_GAME_OBJECT_SET_ACTIVE.call1(game_object, &mut flag)?;
-    Ok(())
+    unsafe {
+        let mut flag = u8::from(active);
+        let _ = METHOD_GAME_OBJECT_SET_ACTIVE.call1(game_object, &mut flag)?;
+        Ok(())
+    }
 }
 
 /// Call `UnityEngine.Behaviour::set_enabled(bool)` (`0x2B1E330`) via `il2cpp_runtime_invoke`.
@@ -276,9 +301,11 @@ pub unsafe fn set_behaviour_enabled(
     behaviour: *mut Il2CppObject,
     enabled: bool,
 ) -> Result<(), String> {
-    let mut flag = u8::from(enabled);
-    let _ = METHOD_BEHAVIOUR_SET_ENABLED.call1(behaviour, &mut flag)?;
-    Ok(())
+    unsafe {
+        let mut flag = u8::from(enabled);
+        let _ = METHOD_BEHAVIOUR_SET_ENABLED.call1(behaviour, &mut flag)?;
+        Ok(())
+    }
 }
 
 /// Call `UnityEngine.GameObject::get_scene()` (`0x2B21D40`) and return `Scene.m_Handle` (`0` for
@@ -287,15 +314,17 @@ pub unsafe fn set_behaviour_enabled(
 /// # Safety
 /// Unity main thread only.
 pub unsafe fn get_game_object_scene_handle(go: *mut Il2CppObject) -> i32 {
-    if !is_unity_object_alive(go) {
-        return 0;
+    unsafe {
+        if !is_unity_object_alive(go) {
+            return 0;
+        }
+        let Some(api) = Il2CppApi::get() else {
+            return 0;
+        };
+        type FnGetScene = unsafe extern "C" fn(*mut Il2CppObject, *const MethodInfo) -> i32;
+        let func: FnGetScene = core::mem::transmute(api.rva_ptr(RVA_GAME_OBJECT_GET_SCENE));
+        func(go, core::ptr::null())
     }
-    let Some(api) = Il2CppApi::get() else {
-        return 0;
-    };
-    type FnGetScene = unsafe extern "C" fn(*mut Il2CppObject, *const MethodInfo) -> i32;
-    let func: FnGetScene = core::mem::transmute(api.rva_ptr(RVA_GAME_OBJECT_GET_SCENE));
-    func(go, core::ptr::null())
 }
 
 /// Call `UnityEngine.GameObject::GetComponent(Type)` (`0x2B21420`) by [`TypeMeta`].
@@ -306,20 +335,23 @@ pub unsafe fn get_component_by_meta(
     go: *mut Il2CppObject,
     meta: TypeMeta,
 ) -> Option<*mut Il2CppObject> {
-    if !is_unity_object_alive(go) {
-        return None;
+    unsafe {
+        if !is_unity_object_alive(go) {
+            return None;
+        }
+        let api = Il2CppApi::get()?;
+        let ty_obj = Il2CppType::of_meta(meta).ok()?;
+        type FnGetComponent = unsafe extern "C" fn(
+            *mut Il2CppObject,
+            *mut Il2CppReflectionType,
+            *const MethodInfo,
+        ) -> *mut Il2CppObject;
+        let func: FnGetComponent = core::mem::transmute(
+            api.rva_ptr(rvas::unity_engine::game_object::GET_COMPONENT_A2.rva),
+        );
+        let comp = func(go, ty_obj, core::ptr::null());
+        is_unity_object_alive(comp).then_some(comp)
     }
-    let api = Il2CppApi::get()?;
-    let ty_obj = Il2CppType::of_meta(meta).ok()?;
-    type FnGetComponent = unsafe extern "C" fn(
-        *mut Il2CppObject,
-        *mut Il2CppReflectionType,
-        *const MethodInfo,
-    ) -> *mut Il2CppObject;
-    let func: FnGetComponent =
-        core::mem::transmute(api.rva_ptr(rvas::unity_engine::game_object::GET_COMPONENT_A2.rva));
-    let comp = func(go, ty_obj, core::ptr::null());
-    is_unity_object_alive(comp).then_some(comp)
 }
 
 /// Call `UnityEngine.GameObject::GetComponentInChildren(Type, bool)` (`0x2B21360`) by [`TypeMeta`].
@@ -331,22 +363,24 @@ pub unsafe fn get_component_in_children_by_meta(
     meta: TypeMeta,
     include_inactive: bool,
 ) -> Option<*mut Il2CppObject> {
-    if !is_unity_object_alive(go) {
-        return None;
+    unsafe {
+        if !is_unity_object_alive(go) {
+            return None;
+        }
+        let api = Il2CppApi::get()?;
+        let ty_obj = Il2CppType::of_meta(meta).ok()?;
+        type FnGetComponentInChildren = unsafe extern "C" fn(
+            *mut Il2CppObject,
+            *mut Il2CppReflectionType,
+            bool,
+            *const MethodInfo,
+        ) -> *mut Il2CppObject;
+        let func: FnGetComponentInChildren = core::mem::transmute(
+            api.rva_ptr(rvas::unity_engine::game_object::GET_COMPONENT_IN_CHILDREN.rva),
+        );
+        let comp = func(go, ty_obj, include_inactive, core::ptr::null());
+        is_unity_object_alive(comp).then_some(comp)
     }
-    let api = Il2CppApi::get()?;
-    let ty_obj = Il2CppType::of_meta(meta).ok()?;
-    type FnGetComponentInChildren = unsafe extern "C" fn(
-        *mut Il2CppObject,
-        *mut Il2CppReflectionType,
-        bool,
-        *const MethodInfo,
-    ) -> *mut Il2CppObject;
-    let func: FnGetComponentInChildren = core::mem::transmute(
-        api.rva_ptr(rvas::unity_engine::game_object::GET_COMPONENT_IN_CHILDREN.rva),
-    );
-    let comp = func(go, ty_obj, include_inactive, core::ptr::null());
-    is_unity_object_alive(comp).then_some(comp)
 }
 
 /// Call `UnityEngine.GameObject::GetComponentsInternal(type, false, true, includeInactive, false, null)`
@@ -359,46 +393,48 @@ pub unsafe fn get_components_in_children(
     meta: TypeMeta,
     include_inactive: bool,
 ) -> Vec<*mut Il2CppObject> {
-    if !is_unity_object_alive(go) {
-        return Vec::new();
+    unsafe {
+        if !is_unity_object_alive(go) {
+            return Vec::new();
+        }
+        let Some(api) = Il2CppApi::get() else {
+            return Vec::new();
+        };
+        let Ok(ty_obj) = Il2CppType::of_meta(meta) else {
+            return Vec::new();
+        };
+        type FnGetComponentsInternal = unsafe extern "C" fn(
+            *mut Il2CppObject,
+            *mut Il2CppReflectionType,
+            bool,
+            bool,
+            bool,
+            bool,
+            *mut Il2CppObject,
+            *const MethodInfo,
+        ) -> *mut Il2CppObject;
+        let func: FnGetComponentsInternal = core::mem::transmute(
+            api.rva_ptr(rvas::unity_engine::game_object::GET_COMPONENTS_INTERNAL.rva),
+        );
+        let arr_ptr = func(
+            go,
+            ty_obj,
+            false,
+            true,
+            include_inactive,
+            false,
+            core::ptr::null_mut(),
+            core::ptr::null(),
+        );
+        let Some(arr) = Il2CppArray::<*mut Il2CppObject>::from_raw(arr_ptr) else {
+            return Vec::new();
+        };
+        arr.as_slice()
+            .iter()
+            .copied()
+            .filter(|&c| is_unity_object_alive(c))
+            .collect()
     }
-    let Some(api) = Il2CppApi::get() else {
-        return Vec::new();
-    };
-    let Ok(ty_obj) = Il2CppType::of_meta(meta) else {
-        return Vec::new();
-    };
-    type FnGetComponentsInternal = unsafe extern "C" fn(
-        *mut Il2CppObject,
-        *mut Il2CppReflectionType,
-        bool,
-        bool,
-        bool,
-        bool,
-        *mut Il2CppObject,
-        *const MethodInfo,
-    ) -> *mut Il2CppObject;
-    let func: FnGetComponentsInternal = core::mem::transmute(
-        api.rva_ptr(rvas::unity_engine::game_object::GET_COMPONENTS_INTERNAL.rva),
-    );
-    let arr_ptr = func(
-        go,
-        ty_obj,
-        false,
-        true,
-        include_inactive,
-        false,
-        core::ptr::null_mut(),
-        core::ptr::null(),
-    );
-    let Some(arr) = Il2CppArray::<*mut Il2CppObject>::from_raw(arr_ptr) else {
-        return Vec::new();
-    };
-    arr.as_slice()
-        .iter()
-        .copied()
-        .filter(|&c| is_unity_object_alive(c))
-        .collect()
 }
 
 /// Call `UnityEngine.Resources::FindObjectsOfTypeAll(Type)` via `il2cpp_runtime_invoke` and return
@@ -409,10 +445,12 @@ pub unsafe fn get_components_in_children(
 pub unsafe fn resources_find_objects_of_type_all_raw(
     ty_obj: *mut Il2CppReflectionType,
 ) -> Result<*mut Il2CppObject, String> {
-    if ty_obj.is_null() {
-        return Err("resources_find_objects_of_type_all_raw called with null Type".to_string());
+    unsafe {
+        if ty_obj.is_null() {
+            return Err("resources_find_objects_of_type_all_raw called with null Type".to_string());
+        }
+        METHOD_RESOURCES_FIND_OBJECTS_OF_TYPE_ALL.call_static1(ty_obj)
     }
-    METHOD_RESOURCES_FIND_OBJECTS_OF_TYPE_ALL.call_static1(ty_obj)
 }
 
 /// Call `UnityEngine.Resources::FindObjectsOfTypeAll(Type)` for `meta` and collect all live objects.
@@ -422,17 +460,19 @@ pub unsafe fn resources_find_objects_of_type_all_raw(
 pub unsafe fn resources_find_objects_of_type_all(
     meta: TypeMeta,
 ) -> Result<Vec<*mut Il2CppObject>, String> {
-    let ty_obj = Il2CppType::of_meta(meta)?;
-    let arr_ptr = resources_find_objects_of_type_all_raw(ty_obj)?;
-    let Some(arr) = Il2CppArray::<*mut Il2CppObject>::from_raw(arr_ptr) else {
-        return Ok(Vec::new());
-    };
-    Ok(arr
-        .as_slice()
-        .iter()
-        .copied()
-        .filter(|&obj| is_unity_object_alive(obj))
-        .collect())
+    unsafe {
+        let ty_obj = Il2CppType::of_meta(meta)?;
+        let arr_ptr = resources_find_objects_of_type_all_raw(ty_obj)?;
+        let Some(arr) = Il2CppArray::<*mut Il2CppObject>::from_raw(arr_ptr) else {
+            return Ok(Vec::new());
+        };
+        Ok(arr
+            .as_slice()
+            .iter()
+            .copied()
+            .filter(|&obj| is_unity_object_alive(obj))
+            .collect())
+    }
 }
 
 /// Convenience wrapper for `GameManager::instance()` returning `Option<GameManager>` (verified live).
@@ -440,8 +480,10 @@ pub unsafe fn resources_find_objects_of_type_all(
 /// # Safety
 /// Unity main thread only.
 pub unsafe fn get_game_manager_instance() -> Option<GameManager> {
-    let gm = GameManager::instance().ok()??;
-    is_unity_object_alive(gm.as_ptr()).then_some(gm)
+    unsafe {
+        let gm = GameManager::instance().ok()??;
+        is_unity_object_alive(gm.as_ptr()).then_some(gm)
+    }
 }
 
 /// Resolve the local player's live `Proto.Character` (`GameManager -> localPlayer -> character`).
@@ -449,7 +491,7 @@ pub unsafe fn get_game_manager_instance() -> Option<GameManager> {
 /// # Safety
 /// Unity main thread only.
 pub unsafe fn read_local_character() -> Option<*mut Il2CppObject> {
-    get_game_manager_instance()?.local_character()
+    unsafe { get_game_manager_instance()?.local_character() }
 }
 
 /// Read `(is_playing, loading_scenes)` from `Proto.GameManager` (`+0x311`, `+0x488`).
@@ -457,8 +499,10 @@ pub unsafe fn read_local_character() -> Option<*mut Il2CppObject> {
 /// # Safety
 /// Unity main thread only.
 pub unsafe fn read_world_ready_flags() -> Option<(bool, bool)> {
-    let gm = get_game_manager_instance()?;
-    Some((gm.is_playing(), gm.is_loading_scenes()))
+    unsafe {
+        let gm = get_game_manager_instance()?;
+        Some((gm.is_playing(), gm.is_loading_scenes()))
+    }
 }
 
 /// Resolve the live `Proto.Repository` from `GameManager.repository` (`+0x318`).
@@ -466,7 +510,7 @@ pub unsafe fn read_world_ready_flags() -> Option<(bool, bool)> {
 /// # Safety
 /// Unity main thread only.
 pub unsafe fn read_repository() -> Option<*mut Il2CppObject> {
-    get_game_manager_instance()?.repository()
+    unsafe { get_game_manager_instance()?.repository() }
 }
 
 /// Read a 16-byte `System.Guid` from a `Proto.Persistent`, using the fast-path `cachedGuid (+0x60)`
@@ -477,21 +521,23 @@ pub unsafe fn read_repository() -> Option<*mut Il2CppObject> {
 /// # Safety
 /// Unity main thread only (for the `get_Guid()` fallback).
 pub unsafe fn read_persistent_guid(persistent: *mut Il2CppObject) -> Option<[u8; 16]> {
-    if persistent.is_null() {
-        return None;
+    unsafe {
+        if persistent.is_null() {
+            return None;
+        }
+        let cached: [u8; 16] = read_field(
+            persistent,
+            offsets::proto::persistent::instance::CACHED_GUID,
+        );
+        if cached != [0u8; 16] {
+            return Some(cached);
+        }
+        if !is_unity_object_alive(persistent) || Il2CppApi::get().is_none() {
+            return None;
+        }
+        let guid: [u8; 16] = METHOD_PERSISTENT_GET_GUID.call0_unbox(persistent).ok()?;
+        (guid != [0u8; 16]).then_some(guid)
     }
-    let cached: [u8; 16] = read_field(
-        persistent,
-        offsets::proto::persistent::instance::CACHED_GUID,
-    );
-    if cached != [0u8; 16] {
-        return Some(cached);
-    }
-    if !is_unity_object_alive(persistent) || Il2CppApi::get().is_none() {
-        return None;
-    }
-    let guid: [u8; 16] = METHOD_PERSISTENT_GET_GUID.call0_unbox(persistent).ok()?;
-    (guid != [0u8; 16]).then_some(guid)
 }
 
 /// Return `true` if `item` is a `Proto.Character` (via `Proto.Item::IsCharacter`, `0x7E8800`),
@@ -500,15 +546,17 @@ pub unsafe fn read_persistent_guid(persistent: *mut Il2CppObject) -> Option<[u8;
 /// # Safety
 /// Unity main thread only.
 pub unsafe fn is_item_character(item: *mut Il2CppObject) -> bool {
-    if !is_unity_object_alive(item) {
-        return true;
-    }
-    if let Ok(flag) = METHOD_ITEM_IS_CHARACTER.call0_unbox::<u8>(item) {
-        if flag != 0 {
+    unsafe {
+        if !is_unity_object_alive(item) {
             return true;
         }
+        if let Ok(flag) = METHOD_ITEM_IS_CHARACTER.call0_unbox::<u8>(item)
+            && flag != 0
+        {
+            return true;
+        }
+        read_il2cpp_object_class_name(item)
+            .map(|n| n == "Character" || n.starts_with("Character"))
+            .unwrap_or(false)
     }
-    read_il2cpp_object_class_name(item)
-        .map(|n| n == "Character" || n.starts_with("Character"))
-        .unwrap_or(false)
 }

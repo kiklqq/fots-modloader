@@ -11,19 +11,21 @@ unsafe extern "C" fn test_draw_cb(
     api: *const UiApi,
     user_data: *mut c_void,
 ) -> u8 {
-    assert!(!ui.is_null());
-    assert!(!api.is_null());
-    let api_ref = &*api;
-    let state = &mut *(user_data as *mut TestModalState);
-    state.calls += 1;
+    unsafe {
+        assert!(!ui.is_null());
+        assert!(!api.is_null());
+        let api_ref = &*api;
+        let state = &mut *(user_data as *mut TestModalState);
+        state.calls += 1;
 
-    (api_ref.heading)(ui, c"Prelaunch Modal Test".as_ptr());
-    (api_ref.label)(ui, c"Checking UiApi dispatch".as_ptr());
-    (api_ref.colored_label)(ui, 125, 195, 255, c"Accent info".as_ptr());
-    (api_ref.separator)(ui);
-    let _ = (api_ref.button)(ui, c"Continue".as_ptr());
+        (api_ref.heading)(ui, c"Prelaunch Modal Test".as_ptr());
+        (api_ref.label)(ui, c"Checking UiApi dispatch".as_ptr());
+        (api_ref.colored_label)(ui, 125, 195, 255, c"Accent info".as_ptr());
+        (api_ref.separator)(ui);
+        let _ = (api_ref.button)(ui, c"Continue".as_ptr());
 
-    u8::from(state.calls >= state.close_after)
+        u8::from(state.calls >= state.close_after)
+    }
 }
 
 #[test]
