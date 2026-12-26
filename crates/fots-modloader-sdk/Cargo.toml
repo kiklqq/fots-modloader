@@ -1,0 +1,21 @@
+[package]
+name = "fots-modloader-sdk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lib]
+crate-type = ["rlib"]
+
+[features]
+default = []
+ui = []
+
+[dependencies]
+crossbeam-channel.workspace = true
+fots-modloader-il2cpp = { path = "../fots-modloader-il2cpp" }
+minhook.workspace = true
+tracing.workspace = true
+windows-sys.workspace = true

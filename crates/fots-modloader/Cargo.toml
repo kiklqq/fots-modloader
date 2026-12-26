@@ -1,0 +1,23 @@
+[package]
+name = "fots-modloader"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lib]
+name = "modloader"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+fots-modloader-abi = { path = "../fots-modloader-abi" }
+fots-modloader-sdk = { path = "../fots-modloader-sdk" }
+fots-modloader-il2cpp = { path = "../fots-modloader-il2cpp" }
+egui.workspace = true
+egui-directx11.workspace = true
+windows = { workspace = true, features = ["Win32_Graphics_Direct3D_Fxc"] }
+windows-sys = { workspace = true, features = [
+    "Win32_System_Performance",
+    "Win32_UI_Input_KeyboardAndMouse",
+] }

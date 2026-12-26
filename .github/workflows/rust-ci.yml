@@ -1,0 +1,157 @@
+name: Reusable Rust Mod CI
+
+on:
+  workflow_call:
+    inputs:
+      workspace:
+        description: Run cargo commands with --workspace
+        required: false
+        type: boolean
+        default: false
+      artifacts:
+        description: Space-separated release artifact paths to stage and publish
+        required: true
+        type: string
+      artifact_name:
+        description: Workflow artifact archive name
+        required: true
+        type: string
+      bun_dir:
+        description: Optional directory to run bun test in (skipped if empty)
+        required: false
+        type: string
+        default: ""
+      publish_release:
+        description: Build release artifacts and publish rolling latest GitHub Release
+        required: false
+        type: boolean
+        default: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: Check & Test (Windows x64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        shell: pwsh
+        run: |
+          if ("${{ inputs.workspace }}" -eq "true") {
+            cargo fmt --all -- --check
+          } else {
+            cargo fmt -- --check
+          }
+
+      - name: Clippy
+        shell: pwsh
+        run: |
+          if ("${{ inputs.workspace }}" -eq "true") {
+            cargo clippy --workspace --all-targets -- -D warnings
+          } else {
+            cargo clippy --all-targets -- -D warnings
+          }
+
+      - name: Unit tests
+        shell: pwsh
+        run: |
+          if ("${{ inputs.workspace }}" -eq "true") {
+            cargo test --workspace
+          } else {
+            cargo test
+          }
+
+  bun:
+    name: Bun Tests
+    if: ${{ inputs.bun_dir != '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Run Bun tests
+        working-directory: ${{ inputs.bun_dir }}
+        run: bun test
+
+  release:
+    name: Release Build & Publish (Windows x64)
+    needs: [check, bun]
+    if: ${{ always() && needs.check.result == 'success' && (needs.bun.result == 'success' || needs.bun.result == 'skipped') && inputs.publish_release }}
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Release build
+        shell: pwsh
+        run: |
+          if ("${{ inputs.workspace }}" -eq "true") {
+            cargo build --release --workspace
+          } else {
+            cargo build --release
+          }
+
+      - name: Stage artifacts and SHA256SUMS
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $paths = ("${{ inputs.artifacts }}" -split '\s+') | Where-Object { $_ -ne '' }
+          $staged = @()
+          foreach ($src in $paths) {
+            $leaf = Split-Path -Leaf $src
+            $dst = Join-Path dist $leaf
+            Copy-Item $src $dst -Force
+            $staged += $dst
+          }
+          $staged | ForEach-Object {
+            $h = (Get-FileHash $_ -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$h  $(Split-Path -Leaf $_)"
+          } | Set-Content -Encoding utf8NoBOM dist/SHA256SUMS.txt
+          Get-Content dist/SHA256SUMS.txt
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.artifact_name }}
+          path: dist/*
+
+      - name: Publish rolling latest release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $files = Get-ChildItem dist -File | ForEach-Object { $_.FullName }
+          $repoName = "${{ github.event.repository.name }}"
+          gh release view latest >$null 2>$null
+          $exists = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = 'Stop'
+          if ($exists) {
+            gh release upload latest @files --clobber
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            gh release edit latest --target prod --title "$repoName (latest)" --latest
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } else {
+            gh release create latest @files `
+              --target prod `
+              --title "$repoName (latest)" `
+              --latest `
+              --notes "Automated release build from ``prod`` branch (Flight of the Swallow v0.23)."
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }

@@ -1,0 +1,16 @@
+[package]
+name = "fots-minimal-mod"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lib]
+name = "minimal_mod"
+crate-type = ["cdylib"]
+
+[dependencies]
+fots-modloader-abi = { path = "../../crates/fots-modloader-abi" }
+fots-modloader-il2cpp = { path = "../../crates/fots-modloader-il2cpp" }
+fots-modloader-sdk = { path = "../../crates/fots-modloader-sdk" }
