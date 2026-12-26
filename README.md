@@ -8,10 +8,10 @@ Native Rust IL2CPP modloader, SDK, and DX11 `egui` overlay host for **Flight of 
 
 ## How It Works
 
-- **Suspended launch (`FotS_Modded.exe`)** — spawns `Flight of the Swallow.exe` suspended, injects `modloader.dll`, and runs early pre-Unity hooks before resuming `UnityMain`.
-- **Single-instance host (`modloader.dll`)** — owns the shared MinHook registry, `LdrRegisterDllNotification`, `GameAssembly.dll` SHA-256 check, main-thread task queue, structured logger, and DX11 `Present`/`WndProc` `egui` overlay (`F9` toggle, `T` quick-chat HUD).
-- **Stable C ABI (`fots-modloader-abi` v1)** — loads `Mods/*.dll` plugins in `load_order` priority and exposes hooking, lifecycle events, logging, and immediate-mode UI tabs across DLL boundaries.
-- **Pure-Rust IL2CPP SDK (`fots-modloader-sdk` + `fots-modloader-codegen`)** — provides typed `GameAssembly.dll` RVA/offset bindings, dynamic/virtual IL2CPP invocation, and `icf_shared` hook guards.
+- **Custom launcher (`FotS_Modded.exe`)** — starts the game paused, loads `modloader.dll` before Unity initializes (so early hooks such as portable save/registry redirection work from the very first frame), then resumes the game.
+- **Mod host & overlay (`modloader.dll`)** — manages shared function hooks (MinHook), verifies `GameAssembly.dll`, schedules Unity main-thread callbacks, writes unified logs, and renders the in-game DX11 `egui` overlay (`F9` menu, `T` chat HUD).
+- **Plugin ABI (`fots-modloader-abi` v1)** — loads `Mods/*.dll` in `load_order` priority and exposes hooking, lifecycle events, logging, and overlay UI tabs across DLL boundaries.
+- **Pure-Rust IL2CPP SDK (`fots-modloader-sdk` + `fots-modloader-codegen`)** — provides typed `GameAssembly.dll` bindings, virtual/dynamic IL2CPP method invocation, and safety guards against unsafe hook targets.
 
 ## Modding Scope
 
