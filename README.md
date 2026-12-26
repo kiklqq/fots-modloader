@@ -13,6 +13,11 @@ Native Rust IL2CPP modloader, SDK, and DX11 `egui` overlay host for **Flight of 
 - **Stable C ABI (`fots-modloader-abi` v1)** — loads `Mods/*.dll` plugins in `load_order` priority and exposes hooking, lifecycle events, logging, and immediate-mode UI tabs across DLL boundaries.
 - **Pure-Rust IL2CPP SDK (`fots-modloader-sdk` + `fots-modloader-codegen`)** — provides typed `GameAssembly.dll` RVA/offset bindings, dynamic/virtual IL2CPP invocation, and `icf_shared` hook guards.
 
+## Modding Scope
+
+- **Covered:** native Win32/IL2CPP hooking & runtime patching, reading/mutating existing Unity & `Proto.*` state (characters, skins, animations, ragdolls, `Operable`/ActionWheel ops, items, doors, HDRP lighting), cloning/spawning existing in-game prefabs & templates, DX11 `egui` overlay tabs + 3D world-space HUD, GPU blitting of existing `Texture2D`/`Sprite` icons, and pre-Unity file/Registry redirection.
+- **Not implemented:** injecting new custom Unity assets (custom AssetBundles, 3D meshes, textures, audio clips, or scenes) and C#/BepInEx-style managed plugins (native Rust / C ABI only).
+
 ## Installation
 
 1. Download `FotS_Modded.exe` and `modloader.dll` from the **[Latest Release](https://github.com/kiklqq/fots-modloader/releases/latest)** and copy them into your `Flight of the Swallow` game folder (next to `Flight of the Swallow.exe`).
