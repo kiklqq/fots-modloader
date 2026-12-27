@@ -136,6 +136,17 @@ pub trait Plugin: Send + 'static {
     /// Invoked on the Unity main thread when the active scene changes.
     fn on_active_scene_changed(&mut self, _prev: i32, _next: i32, _game: &MainThread) {}
 
+    /// Optional lock-free render-thread `F9` tab entry point invoked **without** acquiring the
+    /// main-thread plugin mutex.
+    ///
+    /// Override this and return `true` when your plugin's UI renders from its own snapshot /
+    /// dedicated UI state (preventing any frame-drop flicker when [`Plugin::on_update`] runs heavy
+    /// work concurrently on the Unity main thread). Return `false` (default) to delegate to
+    /// [`Plugin::on_ui`].
+    fn draw_ui_independent(_ui: &mut Ui<'_>, _ctx: &PluginContext) -> bool {
+        false
+    }
+
     /// Invoked on the DX11 render thread when the plugin's `F9` overlay tab is visible.
     ///
     /// Never perform Unity/IL2CPP calls here; queue main-thread work via

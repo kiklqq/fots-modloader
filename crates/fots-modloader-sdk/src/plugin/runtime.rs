@@ -322,12 +322,40 @@ impl<P: Plugin> PluginRuntime<P> {
         if rt.shutdown_done.load(Ordering::Acquire) {
             return;
         }
+        // Fast path: allow plugins with decoupled UI snapshots to draw on the DX11 render thread
+        // without contending on the Unity main-thread plugin mutex at all (zero frame drops).
+        if let Some(ctx) = rt.ctx.get() {
+            let handled = guard_ffi("plugin::draw_ui_independent", false, || unsafe {
+                let mut ui = Ui::from_raw(ui_ptr, &*api_ptr);
+                P::draw_ui_independent(&mut ui, ctx)
+            });
+            if handled {
+                return;
+            }
+        }
         let Some(lock) = rt.state.get() else {
             return;
         };
-        // CRITICAL: Non-blocking `try_lock()` so DX11 `Present` NEVER stalls on the Unity main thread.
-        let Ok(mut guard) = lock.try_lock() else {
-            return;
+        // Bounded try-lock (~6 ms): avoids flickering/dropped UI frames during short `on_update`
+        // ticks while still guaranteeing DX11 `Present` never deadlocks if the main thread blocks.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(6);
+        let mut spins: u32 = 0;
+        let mut guard = loop {
+            match lock.try_lock() {
+                Ok(g) => break g,
+                Err(std::sync::TryLockError::Poisoned(p)) => break p.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    if std::time::Instant::now() >= deadline {
+                        return;
+                    }
+                    if spins < 32 {
+                        core::hint::spin_loop();
+                    } else {
+                        std::thread::yield_now();
+                    }
+                    spins = spins.saturating_add(1);
+                }
+            }
         };
         guard_ffi("plugin::on_ui", (), || unsafe {
             let ActivePlugin { plugin, ctx } = &mut *guard;
