@@ -20,6 +20,10 @@ Looking for mods? Browse the full list in **[`fots-mods`](https://github.com/kik
 - **In-game overlay (`F9`)** — unified menu where installed mods register their tabs, plus a shared quick-chat HUD (`T`) and unified log viewer.
 - **Mod compatibility** — coordinates hooks, game updates, and logging across multiple mods so they can run side by side without clashing.
 
+## Screenshots
+
+![ModLoader F9 overlay overview](docs/images/overlay-overview.jpg)
+
 ## For Mod Developers
 
 - **Start here:** [`examples/minimal-mod/`](examples/minimal-mod/) is a minimal `#![deny(unsafe_code)]` `Mods/*.dll` template built with `fots-modloader-sdk` (safe `Plugin` trait, `Ui<'_>`, and `MainThread` game helpers — no raw ABI or IL2CPP boilerplate required).
