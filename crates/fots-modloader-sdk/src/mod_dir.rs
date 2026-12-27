@@ -20,6 +20,26 @@ use windows_sys::Win32::System::Threading::CreateMutexW;
 
 const SLOT_ENV_VAR: &str = "FOTS_INSTANCE_SLOT";
 static INSTANCE_SLOT: OnceLock<u32> = OnceLock::new();
+static HOST_MODS_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Record the canonical `Mods` directory supplied by `fots-modloader` (`HostApi::mods_dir`) so
+/// `current_mod_*` helpers resolve under the real `Mods\` tree even when the plugin DLL is loaded
+/// from a shadow-copied path.
+pub(crate) fn set_host_mods_dir(dir: &Path) {
+    if !dir.as_os_str().is_empty() {
+        let _ = HOST_MODS_DIR.set(dir.to_path_buf());
+    }
+}
+
+fn current_mods_dir_and_stem() -> Result<(PathBuf, String), String> {
+    let dll_path = current_module_path()?;
+    let (inferred_mods, stem) = dll_parent_and_stem(&dll_path);
+    let mods_dir = HOST_MODS_DIR
+        .get()
+        .cloned()
+        .unwrap_or_else(|| inferred_mods.to_path_buf());
+    Ok((mods_dir, stem.to_string()))
+}
 
 /// Claim a process-wide multi-instance slot (`1` for the first running instance, `2` for the second, etc.)
 /// using a kernel-scoped named mutex (`Local\FotS_ModLoader_Slot_<N>`) shared across all DLLs in
@@ -75,8 +95,48 @@ pub fn log_filename_for_slot(slot: u32, custom_filename: Option<&str>) -> String
     }
 }
 
-fn dll_parent_and_stem(dll_path: &Path) -> (&Path, &str) {
+fn is_pid_shadow_dir_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    bytes.len() > 4
+        && bytes[..4].eq_ignore_ascii_case(b"pid_")
+        && bytes[4..].iter().all(u8::is_ascii_digit)
+}
+
+/// Resolve the logical `Mods` root directory for a plugin DLL path.
+///
+/// When `fots-modloader` loads a plugin from its per-process shadow directory
+/// (`<mods_dir>\data\sdk\runtime\plugins\pid_<pid>\<stem>.dll`), strip that shadow suffix so
+/// data and log paths still resolve under `<mods_dir>\data\<stem>` and `<mods_dir>\logs\<stem>`.
+pub fn mods_dir_for_dll(dll_path: &Path) -> &Path {
     let parent = dll_path.parent().unwrap_or_else(|| Path::new("."));
+    let Some(pid_name) = parent.file_name().and_then(|s| s.to_str()) else {
+        return parent;
+    };
+    if !is_pid_shadow_dir_name(pid_name) {
+        return parent;
+    }
+
+    let mut cur = parent;
+    for expected in ["plugins", "runtime", "sdk", "data"] {
+        let Some(up) = cur.parent() else {
+            return parent;
+        };
+        let Some(name) = up.file_name().and_then(|s| s.to_str()) else {
+            return parent;
+        };
+        if !name.eq_ignore_ascii_case(expected) {
+            return parent;
+        }
+        cur = up;
+    }
+
+    cur.parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(parent)
+}
+
+fn dll_parent_and_stem(dll_path: &Path) -> (&Path, &str) {
+    let parent = mods_dir_for_dll(dll_path);
     let stem = dll_path
         .file_stem()
         .and_then(|s| s.to_str())
@@ -150,7 +210,8 @@ pub fn current_module_path() -> Result<PathBuf, String> {
 
 /// Resolve the calling plugin's data directory (`Mods\data\<dll_stem>`).
 pub fn current_mod_data_dir() -> Result<PathBuf, String> {
-    Ok(mod_data_dir_for_dll(&current_module_path()?))
+    let (mods_dir, stem) = current_mods_dir_and_stem()?;
+    Ok(mods_dir.join("data").join(stem))
 }
 
 /// Backward-compatible alias for [`current_mod_data_dir`].
@@ -173,7 +234,8 @@ pub fn ensure_current_mod_dir() -> Result<PathBuf, String> {
 
 /// Resolve the calling plugin's log directory (`Mods\logs\<dll_stem>`).
 pub fn current_mod_log_dir() -> Result<PathBuf, String> {
-    Ok(mod_log_dir_for_dll(&current_module_path()?))
+    let (mods_dir, stem) = current_mods_dir_and_stem()?;
+    Ok(mods_dir.join("logs").join(stem))
 }
 
 /// Resolve and create the calling plugin's log directory (`Mods\logs\<dll_stem>`).
@@ -187,10 +249,8 @@ pub fn ensure_current_mod_log_dir() -> Result<PathBuf, String> {
 /// Resolve a log file inside the calling plugin's log directory (`Mods\logs\<dll_stem>\<file>`),
 /// automatically suffixed (`latest-2.log`) when multiple game instances run simultaneously.
 pub fn current_mod_log_file(filename: Option<&str>) -> Result<PathBuf, String> {
-    Ok(current_mod_log_file_for_slot(
-        &current_module_path()?,
-        filename,
-    ))
+    let file = log_filename_for_slot(instance_slot(), filename);
+    Ok(current_mod_log_dir()?.join(file))
 }
 
 /// Initialize `fots_modloader_sdk::log` for the calling plugin at `Mods\logs\<dll_stem>\<file>`
@@ -236,6 +296,41 @@ mod tests {
         assert_eq!(
             mod_log_file_for_dll(dll, Some("events.log")),
             PathBuf::from(r"C:\Games\Mods\logs\portable\events.log")
+        );
+    }
+
+    #[test]
+    fn shadow_copied_dll_unwraps_to_real_mods_dir() {
+        let shadow_dll =
+            Path::new(r"C:\Games\FotS\Mods\data\sdk\runtime\plugins\pid_20916\portable.dll");
+        assert_eq!(
+            mods_dir_for_dll(shadow_dll),
+            Path::new(r"C:\Games\FotS\Mods")
+        );
+        assert_eq!(
+            mod_data_dir_for_dll(shadow_dll),
+            PathBuf::from(r"C:\Games\FotS\Mods\data\portable")
+        );
+        assert_eq!(
+            mod_log_dir_for_dll(shadow_dll),
+            PathBuf::from(r"C:\Games\FotS\Mods\logs\portable")
+        );
+        assert_eq!(
+            mod_log_file_for_dll(shadow_dll, None),
+            PathBuf::from(r"C:\Games\FotS\Mods\logs\portable\latest.log")
+        );
+
+        let non_pid = Path::new(r"C:\Games\Mods\data\sdk\runtime\plugins\pid_abc\portable.dll");
+        assert_eq!(
+            mods_dir_for_dll(non_pid),
+            Path::new(r"C:\Games\Mods\data\sdk\runtime\plugins\pid_abc")
+        );
+
+        let wrong_parent =
+            Path::new(r"C:\Games\Mods\other\sdk\runtime\plugins\pid_42\portable.dll");
+        assert_eq!(
+            mods_dir_for_dll(wrong_parent),
+            Path::new(r"C:\Games\Mods\other\sdk\runtime\plugins\pid_42")
         );
     }
 

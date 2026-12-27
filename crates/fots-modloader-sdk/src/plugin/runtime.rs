@@ -117,6 +117,7 @@ impl<P: Plugin> PluginRuntime<P> {
                 return 0;
             }
             let ctx = unsafe { PluginContext::from_host(table, P::META.name) };
+            crate::mod_dir::set_host_mods_dir(ctx.mods_dir());
             let early = EarlyContext::new(ctx.clone());
             match P::early_init(&early) {
                 Ok(()) => 0,
@@ -139,6 +140,7 @@ impl<P: Plugin> PluginRuntime<P> {
             };
             attach_global_host_log(P::META.name, table.log);
             let ctx = unsafe { PluginContext::from_host(table, P::META.name) };
+            crate::mod_dir::set_host_mods_dir(ctx.mods_dir());
 
             if !P::META.runtime_init {
                 return 0;
