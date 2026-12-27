@@ -22,7 +22,7 @@ Looking for mods? Browse the full list in **[`fots-mods`](https://github.com/kik
 
 ## Screenshots
 
-![ModLoader F9 overlay overview](docs/images/overlay-overview.jpg)
+![ModLoader F9 overlay overview](docs/images/overlay-overview.png)
 
 ## For Mod Developers
 
