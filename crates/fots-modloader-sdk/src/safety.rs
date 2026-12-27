@@ -35,7 +35,14 @@ pub fn guard_ffi<R, F: FnOnce() -> R>(label: &str, default: R, f: F) -> R {
             } else {
                 "<non-string panic payload>".to_string()
             };
-            log::log_error("guard_ffi", format!("panic caught in {label}: {msg}"));
+            let line = format!("panic caught in {label}: {msg}");
+            if !crate::host_log::try_log_global(
+                crate::host_log::HOST_LOG_ERROR,
+                Some("guard_ffi"),
+                &line,
+            ) {
+                log::log_error("guard_ffi", line);
+            }
             default
         }
     }

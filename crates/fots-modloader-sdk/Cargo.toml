@@ -15,6 +15,7 @@ ui = []
 
 [dependencies]
 crossbeam-channel.workspace = true
+fots-modloader-abi = { path = "../fots-modloader-abi" }
 fots-modloader-il2cpp = { path = "../fots-modloader-il2cpp" }
 minhook.workspace = true
 tracing.workspace = true

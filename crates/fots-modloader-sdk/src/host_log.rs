@@ -12,6 +12,7 @@
 
 use crate::win_str::to_cstring;
 use core::ffi::c_char;
+use std::sync::RwLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Log severity constants matching `fots_modloader_abi::LOG_INFO` / `LOG_WARN` / `LOG_ERROR`.
@@ -21,6 +22,104 @@ pub const HOST_LOG_ERROR: u32 = 2;
 
 /// Exact C ABI callback type matching `fots_modloader_abi::HostApi::log`.
 pub type FnHostLog = unsafe extern "C" fn(level: u32, tag: *const c_char, msg: *const c_char);
+
+static GLOBAL_HOST_LOG_FN: AtomicUsize = AtomicUsize::new(0);
+static GLOBAL_HOST_LOG_TAG: RwLock<String> = RwLock::new(String::new());
+
+/// Bind the process-wide default plugin [`HostLog`] sink and default tag used by `guard_ffi` and
+/// the `info!`/`warn!`/`error!` macros.
+pub fn attach_global_host_log(default_tag: &str, log_fn: FnHostLog) {
+    if let Ok(mut tag) = GLOBAL_HOST_LOG_TAG.write() {
+        tag.clear();
+        tag.push_str(default_tag);
+    }
+    GLOBAL_HOST_LOG_FN.store(log_fn as usize, Ordering::Release);
+}
+
+/// Detach the process-wide default plugin [`HostLog`] sink (e.g. on plugin shutdown or test end).
+pub fn detach_global_host_log() {
+    GLOBAL_HOST_LOG_FN.store(0, Ordering::Release);
+}
+
+/// Returns `true` if a global plugin host log callback is currently attached.
+#[inline]
+pub fn is_global_host_log_attached() -> bool {
+    GLOBAL_HOST_LOG_FN.load(Ordering::Acquire) != 0
+}
+
+/// Emit a record to the attached global plugin host log callback, returning `true` if routed.
+pub fn try_log_global(level: u32, tag: Option<&str>, msg: &str) -> bool {
+    let raw = GLOBAL_HOST_LOG_FN.load(Ordering::Acquire);
+    if raw == 0 {
+        return false;
+    }
+    let resolved_tag = match tag {
+        Some(t) if !t.is_empty() => t.to_string(),
+        _ => GLOBAL_HOST_LOG_TAG
+            .read()
+            .ok()
+            .filter(|t| !t.is_empty())
+            .map(|t| t.clone())
+            .unwrap_or_else(|| "plugin".to_string()),
+    };
+    let tag_c = to_cstring(&resolved_tag);
+    let msg_c = to_cstring(msg);
+    unsafe {
+        let f: FnHostLog = core::mem::transmute(raw);
+        f(level, tag_c.as_ptr(), msg_c.as_ptr());
+    }
+    true
+}
+
+/// Route a log message through the attached global [`HostLog`] sink, falling back to
+/// `fots_modloader_sdk::log` when running inside the loader itself or in standalone mode.
+pub fn log_routed(level: u32, tag: Option<&str>, msg: &str) {
+    if try_log_global(level, tag, msg) {
+        return;
+    }
+    let fallback_tag = tag.unwrap_or("plugin");
+    match level {
+        HOST_LOG_ERROR => crate::log::log_error(fallback_tag, msg),
+        HOST_LOG_WARN => crate::log::log_warn(fallback_tag, msg),
+        _ => crate::log::log_info(fallback_tag, msg),
+    }
+}
+
+/// Log an `INFO` message through the active plugin's `HostLog` (with `fots_modloader_sdk::log` fallback).
+#[macro_export]
+macro_rules! info {
+    ($($arg:tt)*) => {
+        $crate::host_log::log_routed(
+            $crate::host_log::HOST_LOG_INFO,
+            ::core::option::Option::None,
+            &::std::format!($($arg)*),
+        )
+    };
+}
+
+/// Log a `WARN` message through the active plugin's `HostLog` (with `fots_modloader_sdk::log` fallback).
+#[macro_export]
+macro_rules! warn {
+    ($($arg:tt)*) => {
+        $crate::host_log::log_routed(
+            $crate::host_log::HOST_LOG_WARN,
+            ::core::option::Option::None,
+            &::std::format!($($arg)*),
+        )
+    };
+}
+
+/// Log an `ERROR` message through the active plugin's `HostLog` (with `fots_modloader_sdk::log` fallback).
+#[macro_export]
+macro_rules! error {
+    ($($arg:tt)*) => {
+        $crate::host_log::log_routed(
+            $crate::host_log::HOST_LOG_ERROR,
+            ::core::option::Option::None,
+            &::std::format!($($arg)*),
+        )
+    };
+}
 
 /// Per-plugin logger proxy routing records to `modloader.dll`'s `HostApi::log` callback.
 ///

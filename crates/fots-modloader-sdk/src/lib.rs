@@ -1,6 +1,12 @@
 //! Pure-Rust IL2CPP SDK for Flight of the Swallow (`Unity 2021.3.45f2`, metadata v31).
+//!
+//! New mods should import [`prelude::*`], implement [`plugin::Plugin`], and call
+//! [`export_plugin!`] so the entire mod crate compiles with `#![deny(unsafe_code)]`.
+//! Advanced low-level bindings remain accessible via [`raw`] (and legacy top-level re-exports).
 
 pub mod bootstrap;
+pub mod error;
+pub mod game;
 #[rustfmt::skip]
 pub mod generated;
 pub mod hooks;
@@ -9,15 +15,31 @@ pub mod il2cpp;
 pub mod log;
 pub mod logging;
 pub mod mod_dir;
+pub mod plugin;
+pub mod prelude;
 pub mod queue;
+pub mod raw;
 pub mod safety;
+pub mod ui;
 pub mod unity;
 pub mod win_str;
 
+/// Internal macro-support items used exclusively by [`export_plugin!`]. Do not use directly.
+#[doc(hidden)]
+pub mod __private {
+    pub use crate::plugin::Plugin;
+    pub use crate::plugin::runtime::{PluginRuntime, const_cstr_buf};
+    pub use fots_modloader_abi::{FOTS_ABI_VERSION, HostApi, PluginInfo};
+}
+
 pub use bootstrap::{BootstrapConfig, LifecycleCallbacks};
+pub use error::{HookError, SdkError};
 pub use fots_modloader_il2cpp::{Il2CppApi, Il2CppObject, MethodInfo, Quaternion, Scene, Vector3};
-pub use hooks::HookGuard;
-pub use host_log::{FnHostLog, HOST_LOG_ERROR, HOST_LOG_INFO, HOST_LOG_WARN, HostLog};
+pub use hooks::{HookGroup, HookGuard, HookHandle, HookManager};
+pub use host_log::{
+    FnHostLog, HOST_LOG_ERROR, HOST_LOG_INFO, HOST_LOG_WARN, HostLog, attach_global_host_log,
+    detach_global_host_log, is_global_host_log_attached,
+};
 pub use il2cpp::{
     CachedMethod, CachedRvaMethod, DictEntry, GcHandle, Il2CppArray, Il2CppClassRef, Il2CppDict,
     Il2CppList, Il2CppString, Il2CppType, IntoInvokeArg, InvokeArg, ThreadAttachGuard,
