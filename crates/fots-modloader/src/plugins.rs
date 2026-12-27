@@ -142,7 +142,68 @@ pub fn sort_plugins(plugins: &mut [LoadedPlugin]) {
     });
 }
 
-/// Discover, `LoadLibraryW`, validate `fots_plugin_info`, and sort all valid plugins.
+/// Root directory holding per-process shadow-copied plugin DLLs (`<mods_dir>/data/sdk/runtime/plugins`).
+pub fn plugin_shadow_root(mods_dir: &Path) -> PathBuf {
+    mods_dir
+        .join("data")
+        .join("sdk")
+        .join("runtime")
+        .join("plugins")
+}
+
+/// Per-process shadow directory (`<mods_dir>/data/sdk/runtime/plugins/pid_<pid>`).
+pub fn plugin_shadow_dir_for_pid(mods_dir: &Path, pid: u32) -> PathBuf {
+    plugin_shadow_root(mods_dir).join(format!("pid_{pid}"))
+}
+
+fn is_pid_shadow_dir_name(name: &str) -> bool {
+    name.strip_prefix("pid_")
+        .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Best-effort cleanup of stale sibling `pid_*` shadow directories under `shadow_root`.
+///
+/// Leaves `pid_<current_pid>`, any non-`pid_<digits>` entries, and any directory whose files are
+/// currently locked by another live game instance untouched. Returns the number of stale
+/// directories removed.
+pub fn cleanup_stale_shadow_dirs(shadow_root: &Path, current_pid: u32) -> usize {
+    let Ok(entries) = fs::read_dir(shadow_root) else {
+        return 0;
+    };
+    let current_name = format!("pid_{current_pid}");
+    let mut removed = 0usize;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if name == current_name || !is_pid_shadow_dir_name(&name) {
+            continue;
+        }
+        if fs::remove_dir_all(&path).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+/// Copy a discovered plugin DLL into `shadow_dir/<filename>` so `LoadLibraryW` never locks the
+/// original `Mods/<filename>` file on Windows.
+pub fn shadow_copy_plugin_dll(
+    src: &Path,
+    shadow_dir: &Path,
+    filename: &str,
+) -> std::io::Result<PathBuf> {
+    fs::create_dir_all(shadow_dir)?;
+    let dst = shadow_dir.join(filename);
+    fs::copy(src, &dst)?;
+    Ok(dst)
+}
+
+/// Discover, shadow-copy, `LoadLibraryW`, validate `fots_plugin_info`, and sort all valid plugins.
 pub fn discover_and_load(loader_mods_dir: &Path, exe_mods_dir: &Path) -> usize {
     let candidates = discover_dll_candidates(loader_mods_dir, exe_mods_dir);
     log::log_info(
@@ -155,9 +216,24 @@ pub fn discover_and_load(loader_mods_dir: &Path, exe_mods_dir: &Path) -> usize {
         ),
     );
 
+    let current_pid = std::process::id();
+    let shadow_root = plugin_shadow_root(loader_mods_dir);
+    let swept = cleanup_stale_shadow_dirs(&shadow_root, current_pid);
+    if swept > 0 {
+        log::log_info(
+            "plugins",
+            format!(
+                "cleaned up {swept} stale plugin shadow director{} under {}",
+                if swept == 1 { "y" } else { "ies" },
+                shadow_root.display()
+            ),
+        );
+    }
+    let shadow_dir = plugin_shadow_dir_for_pid(loader_mods_dir, current_pid);
+
     let mut loaded = Vec::new();
     for cand in candidates {
-        match unsafe { probe_and_load_one(&cand) } {
+        match unsafe { probe_and_load_one(&cand, &shadow_dir) } {
             Ok(Some(plugin)) => {
                 log::log_info(
                     "plugins",
@@ -194,18 +270,46 @@ pub fn discover_and_load(loader_mods_dir: &Path, exe_mods_dir: &Path) -> usize {
     count
 }
 
-unsafe fn probe_and_load_one(cand: &DiscoveredDll) -> Result<Option<LoadedPlugin>, String> {
+unsafe fn probe_and_load_one(
+    cand: &DiscoveredDll,
+    shadow_dir: &Path,
+) -> Result<Option<LoadedPlugin>, String> {
     unsafe {
-        let path_str = cand.path.to_string_lossy();
+        let (load_path, loaded_from_shadow) = match shadow_copy_plugin_dll(
+            &cand.path,
+            shadow_dir,
+            &cand.filename,
+        ) {
+            Ok(shadow_path) => (shadow_path, true),
+            Err(e) => {
+                log::log_warn(
+                    "plugins",
+                    format!(
+                        "shadow-copy failed for {} -> {}: {e}; falling back to direct LoadLibraryW",
+                        cand.path.display(),
+                        shadow_dir.display()
+                    ),
+                );
+                (cand.path.clone(), false)
+            }
+        };
+
+        let path_str = load_path.to_string_lossy();
         let path_w = wide_nul(&path_str);
         let hmod: HMODULE = LoadLibraryW(path_w.as_ptr());
         if hmod.is_null() {
             let err = GetLastError();
+            if loaded_from_shadow {
+                let _ = fs::remove_file(&load_path);
+            }
             return Err(format!("LoadLibraryW failed (Win32 error {err})"));
         }
 
         let Some(info_proc) = GetProcAddress(hmod, EXPORT_PLUGIN_INFO.as_ptr()) else {
             FreeLibrary(hmod);
+            if loaded_from_shadow {
+                let _ = fs::remove_file(&load_path);
+            }
             return Ok(None);
         };
 
@@ -217,12 +321,18 @@ unsafe fn probe_and_load_one(cand: &DiscoveredDll) -> Result<Option<LoadedPlugin
         );
         if info_ptr.is_null() {
             FreeLibrary(hmod);
+            if loaded_from_shadow {
+                let _ = fs::remove_file(&load_path);
+            }
             return Err("fots_plugin_info returned null".to_string());
         }
 
         let info = *info_ptr;
         if info.abi_version != FOTS_ABI_VERSION {
             FreeLibrary(hmod);
+            if loaded_from_shadow {
+                let _ = fs::remove_file(&load_path);
+            }
             return Err(format!(
                 "ABI version mismatch: plugin={}, loader={}",
                 info.abi_version, FOTS_ABI_VERSION
@@ -523,6 +633,135 @@ mod tests {
             by_lower.get("only_exe.dll"),
             Some(&exe_mods.join("only_exe.DLL"))
         );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn shadow_copy_plugin_dll_copies_to_pid_dir_and_leaves_source_unlocked() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "fots_loader_shadow_copy_test_{}_{}",
+            std::process::id(),
+            stamp
+        ));
+        let mods_dir = root.join("Mods");
+        fs::create_dir_all(&mods_dir).unwrap();
+
+        let src = mods_dir.join("multiplayer.dll");
+        fs::write(&src, b"original-dll-bytes-v1").unwrap();
+
+        let shadow_dir = plugin_shadow_dir_for_pid(&mods_dir, 4242);
+        assert_eq!(
+            shadow_dir,
+            mods_dir
+                .join("data")
+                .join("sdk")
+                .join("runtime")
+                .join("plugins")
+                .join("pid_4242")
+        );
+
+        let dst = shadow_copy_plugin_dll(&src, &shadow_dir, "multiplayer.dll")
+            .expect("shadow copy should succeed");
+        assert_eq!(dst, shadow_dir.join("multiplayer.dll"));
+        assert_eq!(fs::read(&dst).unwrap(), b"original-dll-bytes-v1");
+
+        // Exclusively lock the shadow copy (simulating LoadLibraryW) and verify the original
+        // Mods/*.dll remains completely unlocked and overwritable.
+        let lock_handle = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .share_mode(0)
+            .open(&dst)
+            .expect("lock shadow copy");
+        fs::write(&src, b"hot-swapped-dll-bytes-v2")
+            .expect("source Mods/*.dll must remain writable while shadow copy is locked");
+        assert_eq!(fs::read(&src).unwrap(), b"hot-swapped-dll-bytes-v2");
+        assert!(
+            fs::read(&dst).is_err(),
+            "shadow copy should be exclusively locked during test"
+        );
+        drop(lock_handle);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cleanup_stale_shadow_dirs_removes_unlocked_old_pids_and_preserves_current_locked_and_other()
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let current_pid = std::process::id();
+        let root = std::env::temp_dir().join(format!(
+            "fots_loader_shadow_sweep_test_{current_pid}_{stamp}"
+        ));
+        let shadow_root = plugin_shadow_root(&root.join("Mods"));
+
+        let stale_dir = shadow_root.join("pid_111111");
+        let current_dir = shadow_root.join(format!("pid_{current_pid}"));
+        let locked_dir = shadow_root.join("pid_222222");
+        let unrelated_dir = shadow_root.join("keep_me");
+        let non_numeric_dir = shadow_root.join("pid_notanumber");
+
+        for dir in [
+            &stale_dir,
+            &current_dir,
+            &locked_dir,
+            &unrelated_dir,
+            &non_numeric_dir,
+        ] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        fs::write(stale_dir.join("stale.dll"), b"stale").unwrap();
+        fs::write(current_dir.join("current.dll"), b"current").unwrap();
+        let locked_dll = locked_dir.join("active_other.dll");
+        fs::write(&locked_dll, b"locked").unwrap();
+        fs::write(unrelated_dir.join("readme.txt"), b"keep").unwrap();
+        fs::write(non_numeric_dir.join("note.txt"), b"keep").unwrap();
+
+        let lock_handle = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .share_mode(0)
+            .open(&locked_dll)
+            .expect("exclusively lock sibling instance dll");
+
+        let removed = cleanup_stale_shadow_dirs(&shadow_root, current_pid);
+        assert_eq!(removed, 1, "only unlocked stale pid_* dir must be removed");
+        assert!(
+            !stale_dir.exists(),
+            "unlocked stale pid dir must be deleted"
+        );
+        assert!(current_dir.exists(), "current pid dir must be preserved");
+        assert!(
+            locked_dir.exists(),
+            "locked live sibling dir must be skipped"
+        );
+        assert!(unrelated_dir.exists(), "unrelated dir must be preserved");
+        assert!(
+            non_numeric_dir.exists(),
+            "non-numeric pid_* dir must be preserved"
+        );
+
+        // Once the sibling process exits (lock released), the next sweep removes it cleanly.
+        drop(lock_handle);
+        let removed_after_exit = cleanup_stale_shadow_dirs(&shadow_root, current_pid);
+        assert_eq!(removed_after_exit, 1);
+        assert!(
+            !locked_dir.exists(),
+            "previously locked pid dir must be cleaned up once unlocked"
+        );
+        assert!(current_dir.exists());
 
         let _ = fs::remove_dir_all(&root);
     }
